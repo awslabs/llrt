@@ -1,42 +1,19 @@
-#[cfg(any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola"))]
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+#[cfg(not(feature = "tls-openssl"))]
 use std::sync::Arc;
 
-#[cfg(any(
-    feature = "tls-ring",
-    feature = "tls-aws-lc",
-    feature = "tls-graviola",
-    feature = "tls-openssl"
-))]
 use hyper::service::service_fn;
-#[cfg(any(
-    feature = "tls-ring",
-    feature = "tls-aws-lc",
-    feature = "tls-graviola",
-    feature = "tls-openssl"
-))]
 use hyper_util::rt::{TokioExecutor, TokioIo};
-#[cfg(any(
-    feature = "tls-ring",
-    feature = "tls-aws-lc",
-    feature = "tls-graviola",
-    feature = "tls-openssl"
-))]
 use hyper_util::server::conn::auto::Builder;
-#[cfg(any(
-    feature = "tls-ring",
-    feature = "tls-aws-lc",
-    feature = "tls-graviola",
-    feature = "tls-openssl"
-))]
 use tokio::net::TcpListener;
 
-#[cfg(any(
-    feature = "tls-ring",
-    feature = "tls-aws-lc",
-    feature = "tls-graviola",
-    feature = "tls-openssl"
-))]
 use crate::MockServerCerts;
+
+#[cfg(feature = "tls-rust")]
+fn get_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls_rustcrypto::provider())
+}
 
 #[cfg(feature = "tls-ring")]
 // ring is kept deliberately; the deprecation only notes missing post-quantum KX
@@ -55,7 +32,7 @@ fn get_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls_graviola::default_provider())
 }
 
-#[cfg(any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola"))]
+#[cfg(not(feature = "tls-openssl"))]
 pub(super) async fn run(
     listener: TcpListener,
     certs: MockServerCerts,
