@@ -4,14 +4,14 @@ use jiff::{
     civil::DateTime, fmt::temporal::DateTimeParser, SpanRelativeTo, ZonedDateTime as Zoned,
 };
 use llrt_utils::result::ResultExt;
-use rquickjs::{Class, Ctx, FromJs, Result, Value};
+use rquickjs::{Class, Ctx, Result, Value};
 
+use crate::calendar::{split_calendar_annotation, Calendar, FieldSet, PreparedFields};
 use crate::plain_date::PlainDate;
 use crate::plain_date_time::PlainDateTime;
 use crate::zoned_date_time::ZonedDateTime;
 
-use super::calendar::{split_calendar_annotation, Calendar};
-use super::zoned::from_object_with_time_zone;
+use super::zoned::from_fields;
 
 pub(crate) enum RelativeTo {
     Civil(DateTime),
@@ -40,16 +40,15 @@ impl RelativeTo {
                 return Ok(Some(Self::Zoned(zdt.into_inner())));
             }
 
-            let tz = obj.get::<_, Value>("timeZone")?;
-            if !tz.is_undefined() {
-                let tz = String::from_js(obj.ctx(), tz)?;
-                let zoned = from_object_with_time_zone(ctx, obj, &tz)?;
-                Calendar::from_object(ctx, obj)?;
+            let calendar = Calendar::from_object(ctx, obj)?;
+            let ops = calendar.ops(ctx)?;
+            let fields = PreparedFields::read(ctx, obj, ops, FieldSet::Zoned)?;
+            if fields.time_zone.is_some() {
+                let zoned = from_fields(ctx, &fields, &calendar)?;
                 return Ok(Some(Self::Zoned(zoned)));
             }
-
-            let date = PlainDate::from_object(ctx, obj)?;
-            return Ok(Some(Self::Civil(date.into_inner().into())));
+            let date = ops.date_from_fields(ctx, &fields.date)?;
+            return Ok(Some(Self::Civil(date.into())));
         }
 
         let str = value

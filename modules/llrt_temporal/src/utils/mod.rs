@@ -1,6 +1,5 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-pub mod calendar;
 pub mod date;
 pub mod date_time;
 pub mod date_time_round;
@@ -18,10 +17,11 @@ pub mod zoned_round;
 
 use std::str::FromStr;
 
-use calendar::Calendar;
 use jiff::{RoundMode, Unit};
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Exception, Result, Value};
+
+use crate::calendar::Calendar;
 
 pub(crate) trait RoundBuilder: Sized {
     fn new() -> Self;
