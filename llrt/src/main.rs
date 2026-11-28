@@ -252,7 +252,11 @@ async fn start_cli(vm: &Vm) {
     if args.len() <= 1 {
         #[cfg(not(feature = "lambda"))]
         {
-            repl::run_repl(&vm.ctx).await;
+            if let Err(err) = repl::run_repl(&vm.ctx).await {
+                vm.ctx
+                    .with(|ctx| print_job_error_and_exit(&ctx, &err))
+                    .await;
+            }
         }
         #[cfg(feature = "lambda")]
         {

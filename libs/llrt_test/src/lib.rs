@@ -81,9 +81,9 @@ where
 {
     let (rt, ctx) = given_runtime().await;
 
-    ctx.async_with(async |ctx| func(ctx).await)
-        .await
-        .expect("test job failed");
+    if let Err(err) = ctx.async_with(async |ctx| func(ctx).await).await {
+        panic!("queued job failed: {err:?}");
+    }
 
     if options.no_pending_jobs {
         assert!(!rt.is_job_pending().await);

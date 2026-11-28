@@ -604,7 +604,7 @@ mod tests {
     use crate::vm::Vm;
 
     #[tokio::test]
-    async fn runtime() {
+    async fn runtime() -> super::StdResult<(), Box<dyn std::error::Error + Send + Sync>> {
         let mock_server = MockServer::start().await;
 
         fn uuid_v4() -> String {
@@ -688,6 +688,7 @@ mod tests {
         run_with_handler(&vm, "../fixtures/tla-webcall-handler.handler", &runtime_api).await;
         run_with_handler(&vm, "../fixtures/cjs-handler.handler", &runtime_api).await;
 
-        vm.runtime.idle().await.expect("runtime idle failed");
+        vm.runtime.idle().await?;
+        Ok(())
     }
 }
