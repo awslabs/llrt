@@ -659,7 +659,11 @@ mod tests {
 
         let vm = Vm::new().await.unwrap();
 
-        async fn run_with_handler(vm: &Vm, handler: &str, runtime_api: &str) {
+        async fn run_with_handler(
+            vm: &Vm,
+            handler: &str,
+            runtime_api: &str,
+        ) -> super::StdResult<(), Box<dyn std::error::Error + Send + Sync>> {
             println!("Testing {}", handler);
             let mock_config = RuntimeConfig {
                 runtime_api: runtime_api.into(),
@@ -677,16 +681,16 @@ mod tests {
                         .catch(&ctx)
                         .unwrap()
                 })
-                .await
-                .unwrap();
+                .await?;
+            Ok(())
         }
 
-        run_with_handler(&vm, "../fixtures/handler.handler", &runtime_api).await;
-        run_with_handler(&vm, "../fixtures/primitive-handler.handler", &runtime_api).await;
-        run_with_handler(&vm, "../fixtures/throwing-handler.handler", &runtime_api).await;
-        run_with_handler(&vm, "../fixtures/sdk-handler.handler", &runtime_api).await;
-        run_with_handler(&vm, "../fixtures/tla-webcall-handler.handler", &runtime_api).await;
-        run_with_handler(&vm, "../fixtures/cjs-handler.handler", &runtime_api).await;
+        run_with_handler(&vm, "../fixtures/handler.handler", &runtime_api).await?;
+        run_with_handler(&vm, "../fixtures/primitive-handler.handler", &runtime_api).await?;
+        run_with_handler(&vm, "../fixtures/throwing-handler.handler", &runtime_api).await?;
+        run_with_handler(&vm, "../fixtures/sdk-handler.handler", &runtime_api).await?;
+        run_with_handler(&vm, "../fixtures/tla-webcall-handler.handler", &runtime_api).await?;
+        run_with_handler(&vm, "../fixtures/cjs-handler.handler", &runtime_api).await?;
 
         vm.runtime.idle().await?;
         Ok(())

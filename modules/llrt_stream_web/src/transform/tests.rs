@@ -136,7 +136,9 @@ async fn readable_high_water_mark_applies_backpressure() {
             )
             .unwrap();
 
-            ctx.drain_jobs().expect("job failed");
+            if let Err(err) = ctx.drain_jobs() {
+                panic!("queued job failed: {err:?}");
+            }
             assert_eq!(
                 ctx.eval::<String, _>("transformed.join(',')").unwrap(),
                 "0,1,2"
@@ -144,7 +146,9 @@ async fn readable_high_water_mark_applies_backpressure() {
 
             ctx.eval::<(), _>("globalThis.reader = ts.readable.getReader(); reader.read();")
                 .unwrap();
-            ctx.drain_jobs().expect("job failed");
+            if let Err(err) = ctx.drain_jobs() {
+                panic!("queued job failed: {err:?}");
+            }
             assert_eq!(
                 ctx.eval::<String, _>("transformed.join(',')").unwrap(),
                 "0,1,2,3"
