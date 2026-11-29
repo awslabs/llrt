@@ -604,7 +604,7 @@ mod tests {
     use crate::vm::Vm;
 
     #[tokio::test]
-    async fn runtime() -> super::StdResult<(), Box<dyn std::error::Error + Send + Sync>> {
+    async fn runtime() {
         let mock_server = MockServer::start().await;
 
         fn uuid_v4() -> String {
@@ -659,11 +659,7 @@ mod tests {
 
         let vm = Vm::new().await.unwrap();
 
-        async fn run_with_handler(
-            vm: &Vm,
-            handler: &str,
-            runtime_api: &str,
-        ) -> super::StdResult<(), Box<dyn std::error::Error + Send + Sync>> {
+        async fn run_with_handler(vm: &Vm, handler: &str, runtime_api: &str) {
             println!("Testing {}", handler);
             let mock_config = RuntimeConfig {
                 runtime_api: runtime_api.into(),
@@ -681,18 +677,17 @@ mod tests {
                         .catch(&ctx)
                         .unwrap()
                 })
-                .await?;
-            Ok(())
+                .await
+                .unwrap();
         }
 
-        run_with_handler(&vm, "../fixtures/handler.handler", &runtime_api).await?;
-        run_with_handler(&vm, "../fixtures/primitive-handler.handler", &runtime_api).await?;
-        run_with_handler(&vm, "../fixtures/throwing-handler.handler", &runtime_api).await?;
-        run_with_handler(&vm, "../fixtures/sdk-handler.handler", &runtime_api).await?;
-        run_with_handler(&vm, "../fixtures/tla-webcall-handler.handler", &runtime_api).await?;
-        run_with_handler(&vm, "../fixtures/cjs-handler.handler", &runtime_api).await?;
+        run_with_handler(&vm, "../fixtures/handler.handler", &runtime_api).await;
+        run_with_handler(&vm, "../fixtures/primitive-handler.handler", &runtime_api).await;
+        run_with_handler(&vm, "../fixtures/throwing-handler.handler", &runtime_api).await;
+        run_with_handler(&vm, "../fixtures/sdk-handler.handler", &runtime_api).await;
+        run_with_handler(&vm, "../fixtures/tla-webcall-handler.handler", &runtime_api).await;
+        run_with_handler(&vm, "../fixtures/cjs-handler.handler", &runtime_api).await;
 
-        vm.runtime.idle().await?;
-        Ok(())
+        vm.runtime.idle().await.unwrap();
     }
 }
