@@ -15,7 +15,7 @@ either = { version = "1", default-features = false }
 llrt_context = { workspace = true }
 llrt_hooking = { workspace = true }
 llrt_utils = { workspace = true, default-features = false }
-rquickjs = { version = "0.14", features = [
+rquickjs = { version = "0.15", features = [
   "macro",
   "either",
 ], default-features = false }

@@ -15,7 +15,7 @@ itoa = { version = "1", default-features = false }
 llrt_encoding = { workspace = true }
 llrt_stream_web = { workspace = true }
 llrt_utils = { workspace = true, default-features = false }
-rquickjs = { version = "0.14", features = [
+rquickjs = { version = "0.15", features = [
   "futures",
 ], default-features = false }
 ryu-js = { version = "1", default-features = false }

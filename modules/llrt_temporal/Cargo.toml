@@ -20,4 +20,4 @@ jiff = { version = "1", features = [
   "perf-inline",
 ], default-features = false }
 llrt_utils = { workspace = true, default-features = false }
-rquickjs = { version = "0.14", features = ["macro"], default-features = false }
+rquickjs = { version = "0.15", features = ["macro"], default-features = false }
