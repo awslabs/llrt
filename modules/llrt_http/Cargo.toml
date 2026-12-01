@@ -19,16 +19,7 @@ http2 = ["hyper/http2", "hyper-rustls?/http2", "hyper-util/http2"]
 webpki-roots = ["llrt_tls/webpki-roots"]
 native-roots = ["llrt_tls/native-roots"]
 
-encrypted-keys = [
-  "encrypted-keys-hmac-sha1",
-  "encrypted-keys-hmac-sha2",
-  "encrypted-keys-hmac-sha3",
-  "encrypted-keys-hmac-md5",
-]
-encrypted-keys-hmac-sha1 = ["llrt_tls/encrypted-keys-hmac-sha1"]
-encrypted-keys-hmac-sha2 = ["llrt_tls/encrypted-keys-hmac-sha2"]
-encrypted-keys-hmac-sha3 = ["llrt_tls/encrypted-keys-hmac-sha3"]
-encrypted-keys-hmac-md5 = ["llrt_tls/encrypted-keys-hmac-md5"]
+encrypted-keys = ["llrt_tls/encrypted-keys"]
 
 # TLS crypto backend features (rustls-based)
 tls-ring = [

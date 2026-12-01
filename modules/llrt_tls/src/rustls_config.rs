@@ -5,15 +5,15 @@ use std::sync::{Arc, OnceLock};
 
 use once_cell::sync::Lazy;
 use rustls::{
-    pki_types::{pem::PemObject, CertificateDer},
+    pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
     ClientConfig, RootCertStore, SupportedProtocolVersion,
 };
 #[cfg(feature = "webpki-roots")]
 use webpki_roots::TLS_SERVER_ROOTS;
 
-use crate::client_auth::{Invalid, KEY_MISMATCH};
+use crate::client_auth::{is_encrypted_pem_key, Invalid, KEY_MISMATCH};
 use crate::no_verification::NoCertificateVerification;
-use crate::rustls_key::load_private_key;
+use crate::rustls_key::decrypt_private_key;
 use crate::BuildClientConfigOptions;
 
 // Select the crypto provider based on feature flags
@@ -127,7 +127,11 @@ pub fn build_client_config(
             if cert_chain.is_empty() {
                 return Err("Invalid cert: no certificate found".into());
             }
-            let key = load_private_key(&key, options.passphrase.as_deref())?;
+            let key = if is_encrypted_pem_key(&key) {
+                decrypt_private_key(&key, options.passphrase.as_deref())?
+            } else {
+                PrivateKeyDer::from_pem_slice(&key).map_err(|e| Invalid("Invalid key: ", e))?
+            };
             builder
                 .with_client_auth_cert(cert_chain, key)
                 .map_err(|e| match e {

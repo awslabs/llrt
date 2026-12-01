@@ -23,8 +23,8 @@ declare module "https" {
      * Private key for `cert`, in PEM format. Must be set together with
      * `cert`. Only one key is supported, so an array must have a single
      * element. An encrypted key is decrypted with `passphrase`. With the
-     * rustls TLS backends, it must be a PKCS#8 key encrypted with PBES2 and
-     * AES-CBC, such as `openssl pkcs8 -topk8` writes.
+     * rustls TLS backends, it must be a PKCS#8 key encrypted with PBES2,
+     * AES-CBC and PBKDF2 (HMAC-SHA1 or SHA-2) or scrypt.
      */
     key?: string | Buffer | Array<string | Buffer> | undefined;
     /**
