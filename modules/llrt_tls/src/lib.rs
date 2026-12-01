@@ -74,8 +74,6 @@ impl Default for BuildClientConfigOptions {
 mod client_auth {
     use std::fmt;
 
-    #[cfg(not(any(feature = "tls-openssl", feature = "encrypted-keys")))]
-    pub const ENCRYPTED_KEY: &str = "Invalid key: encrypted keys are not supported";
     pub const KEY_MISMATCH: &str = "Invalid key: does not match cert";
 
     #[derive(Debug)]

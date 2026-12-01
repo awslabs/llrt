@@ -21,11 +21,10 @@ impl fmt::Display for TlsError {
 impl std::error::Error for TlsError {}
 
 #[cfg(any(
-    feature = "tls-openssl",
-    all(
-        feature = "encrypted-keys",
-        any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola")
-    )
+    feature = "tls-ring",
+    feature = "tls-aws-lc",
+    feature = "tls-graviola",
+    feature = "tls-openssl"
 ))]
 pub(crate) const INTERRUPTED_OR_CANCELLED: TlsError = TlsError {
     message: Cow::Borrowed("error:07880109:common libcrypto routines::interrupted or cancelled"),
@@ -35,10 +34,7 @@ pub(crate) const INTERRUPTED_OR_CANCELLED: TlsError = TlsError {
     openssl_error_stack: Vec::new(),
 };
 
-#[cfg(all(
-    feature = "encrypted-keys",
-    any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola")
-))]
+#[cfg(any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola"))]
 pub(crate) const BAD_DECRYPT: TlsError = TlsError {
     message: Cow::Borrowed("error:1C800064:Provider routines::bad decrypt"),
     code: Some(Cow::Borrowed("ERR_OSSL_BAD_DECRYPT")),
@@ -47,10 +43,7 @@ pub(crate) const BAD_DECRYPT: TlsError = TlsError {
     openssl_error_stack: Vec::new(),
 };
 
-#[cfg(all(
-    feature = "encrypted-keys",
-    any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola")
-))]
+#[cfg(any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola"))]
 pub(crate) const DECODER_UNSUPPORTED: TlsError = TlsError {
     message: Cow::Borrowed("error:1E08010C:DECODER routines::unsupported"),
     code: Some(Cow::Borrowed("ERR_OSSL_UNSUPPORTED")),

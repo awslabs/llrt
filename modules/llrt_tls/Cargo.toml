@@ -11,18 +11,15 @@ name = "llrt_tls"
 path = "src/lib.rs"
 
 [features]
-default = ["webpki-roots", "tls-ring", "encrypted-keys"]
+default = ["webpki-roots", "tls-ring"]
 
 webpki-roots = ["dep:webpki-roots"]
 native-roots = ["dep:rustls-native-certs", "dep:tracing"]
 
-# Encrypted PKCS#8 keys on the rustls backends. OpenSSL decrypts keys itself.
-encrypted-keys = ["dep:pkcs8"]
-
 # TLS crypto backend features (rustls-based)
-tls-ring = ["dep:rustls", "rustls/ring"]
-tls-aws-lc = ["dep:rustls", "rustls/aws_lc_rs"]
-tls-graviola = ["dep:rustls", "dep:rustls-graviola"]
+tls-ring = ["dep:rustls", "rustls/ring", "dep:pkcs8"]
+tls-aws-lc = ["dep:rustls", "rustls/aws_lc_rs", "dep:pkcs8"]
+tls-graviola = ["dep:rustls", "dep:rustls-graviola", "dep:pkcs8"]
 
 # OpenSSL TLS backend
 tls-openssl = ["dep:openssl", "dep:hex-simd", "dep:itoa"]

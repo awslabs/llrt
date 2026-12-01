@@ -1,27 +1,17 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+use pkcs8::der::{ErrorKind, SecretDocument};
+use pkcs8::{pkcs5, EncryptedPrivateKeyInfoRef, PrivateKeyInfoRef};
 use rustls::pki_types::PrivateKeyDer;
+
+use crate::error::{BAD_DECRYPT, DECODER_UNSUPPORTED, INTERRUPTED_OR_CANCELLED};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-#[cfg(not(feature = "encrypted-keys"))]
-pub(crate) fn decrypt_private_key(
-    _pem: &[u8],
-    _passphrase: Option<&[u8]>,
-) -> Result<PrivateKeyDer<'static>, BoxError> {
-    Err(crate::client_auth::ENCRYPTED_KEY.into())
-}
-
-#[cfg(feature = "encrypted-keys")]
 pub(crate) fn decrypt_private_key(
     pem: &[u8],
     passphrase: Option<&[u8]>,
 ) -> Result<PrivateKeyDer<'static>, BoxError> {
-    use pkcs8::der::{ErrorKind, SecretDocument};
-    use pkcs8::{pkcs5, EncryptedPrivateKeyInfoRef, PrivateKeyInfoRef};
-
-    use crate::error::{BAD_DECRYPT, DECODER_UNSUPPORTED, INTERRUPTED_OR_CANCELLED};
-
     const BEGIN: &[u8] = b"-----BEGIN ENCRYPTED PRIVATE KEY-----";
     const END: &[u8] = b"-----END ENCRYPTED PRIVATE KEY-----";
     const UNSUPPORTED: &str = "Invalid key: unsupported key encryption";
@@ -62,7 +52,10 @@ pub(crate) fn decrypt_private_key(
 mod tests {
     use std::path::Path;
 
+    use rustls::pki_types::pem::PemObject;
+
     use super::*;
+    use crate::TlsError;
 
     const PASSPHRASE: &[u8] = "pässphrase".as_bytes();
 
@@ -75,70 +68,51 @@ mod tests {
         decrypt_private_key(&read(name), passphrase).unwrap_err()
     }
 
-    #[cfg(not(feature = "encrypted-keys"))]
-    #[test]
-    fn encrypted_keys_are_not_supported() {
-        let e = error("client-encrypted.key", Some(PASSPHRASE));
-        assert_eq!(
-            e.to_string(),
-            "Invalid key: encrypted keys are not supported"
-        );
+    fn tls_error(e: BoxError) -> TlsError {
+        *e.downcast::<TlsError>().unwrap()
     }
 
-    #[cfg(feature = "encrypted-keys")]
-    mod encrypted_keys {
-        use rustls::pki_types::pem::PemObject;
-
-        use super::*;
-        use crate::error::{BAD_DECRYPT, DECODER_UNSUPPORTED, INTERRUPTED_OR_CANCELLED};
-        use crate::TlsError;
-
-        fn tls_error(e: BoxError) -> TlsError {
-            *e.downcast::<TlsError>().unwrap()
+    #[test]
+    fn decrypts_encrypted_keys() {
+        for (encrypted, plain) in [
+            ("client-encrypted.key", "client.key"),
+            ("ec-encrypted-hmac-sha1.key", "ec.key"),
+            ("ec-encrypted-scrypt.key", "ec.key"),
+        ] {
+            let key = decrypt_private_key(&read(encrypted), Some(PASSPHRASE)).unwrap();
+            let expected = PrivateKeyDer::from_pem_slice(&read(plain)).unwrap();
+            assert_eq!(key, expected, "{encrypted}");
         }
+    }
 
-        #[test]
-        fn decrypts_encrypted_keys() {
-            for (encrypted, plain) in [
-                ("client-encrypted.key", "client.key"),
-                ("ec-encrypted-hmac-sha1.key", "ec.key"),
-                ("ec-encrypted-scrypt.key", "ec.key"),
-            ] {
-                let key = decrypt_private_key(&read(encrypted), Some(PASSPHRASE)).unwrap();
-                let expected = PrivateKeyDer::from_pem_slice(&read(plain)).unwrap();
-                assert_eq!(key, expected, "{encrypted}");
-            }
+    #[test]
+    fn wrong_passphrase() {
+        for passphrase in [None, Some(&b"wrong"[..])] {
+            let e = error("client-encrypted.key", passphrase);
+            assert_eq!(tls_error(e), BAD_DECRYPT);
         }
+        let e = error("client-encrypted.key", Some(&[b'x'; 1025]));
+        assert_eq!(tls_error(e), INTERRUPTED_OR_CANCELLED);
+    }
 
-        #[test]
-        fn wrong_passphrase() {
-            for passphrase in [None, Some(&b"wrong"[..])] {
-                let e = error("client-encrypted.key", passphrase);
-                assert_eq!(tls_error(e), BAD_DECRYPT);
-            }
-            let e = error("client-encrypted.key", Some(&[b'x'; 1025]));
-            assert_eq!(tls_error(e), INTERRUPTED_OR_CANCELLED);
+    #[test]
+    fn unsupported_encryption() {
+        for name in [
+            "client-encrypted-traditional.key",
+            "ec-encrypted-hmac-md5.key",
+            "ec-encrypted-des3.key",
+        ] {
+            let e = error(name, Some(PASSPHRASE));
+            assert_eq!(e.to_string(), "Invalid key: unsupported key encryption");
         }
+    }
 
-        #[test]
-        fn unsupported_encryption() {
-            for name in [
-                "client-encrypted-traditional.key",
-                "ec-encrypted-hmac-md5.key",
-                "ec-encrypted-des3.key",
-            ] {
-                let e = error(name, Some(PASSPHRASE));
-                assert_eq!(e.to_string(), "Invalid key: unsupported key encryption");
-            }
-        }
-
-        #[test]
-        fn malformed_key() {
-            let pem = b"-----BEGIN ENCRYPTED PRIVATE KEY-----\n\
-                        MIIBvTBXBgkqhkiG9w0BBQ0wSjApBgkqhkiG9w0BBQwwHAQI\n\
-                        -----END ENCRYPTED PRIVATE KEY-----\n";
-            let e = decrypt_private_key(pem, Some(PASSPHRASE)).unwrap_err();
-            assert_eq!(tls_error(e), DECODER_UNSUPPORTED);
-        }
+    #[test]
+    fn malformed_key() {
+        let pem = b"-----BEGIN ENCRYPTED PRIVATE KEY-----\n\
+                    MIIBvTBXBgkqhkiG9w0BBQ0wSjApBgkqhkiG9w0BBQwwHAQI\n\
+                    -----END ENCRYPTED PRIVATE KEY-----\n";
+        let e = decrypt_private_key(pem, Some(PASSPHRASE)).unwrap_err();
+        assert_eq!(tls_error(e), DECODER_UNSUPPORTED);
     }
 }
