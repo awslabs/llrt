@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use pkcs8::der::{ErrorKind, SecretDocument};
 use pkcs8::{pkcs5, EncryptedPrivateKeyInfoRef, PrivateKeyInfoRef};
-use rustls::pki_types::PrivateKeyDer;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use crate::error::{BAD_DECRYPT, DECODER_UNSUPPORTED, INTERRUPTED_OR_CANCELLED};
 
@@ -13,7 +14,6 @@ pub(crate) fn decrypt_private_key(
     passphrase: Option<&[u8]>,
 ) -> Result<PrivateKeyDer<'static>, BoxError> {
     const BEGIN: &[u8] = b"-----BEGIN ENCRYPTED PRIVATE KEY-----";
-    const END: &[u8] = b"-----END ENCRYPTED PRIVATE KEY-----";
     const UNSUPPORTED: &str = "Invalid key: unsupported key encryption";
 
     // No passphrase is an empty one, and OpenSSL reads at most 1024 bytes
@@ -21,15 +21,17 @@ pub(crate) fn decrypt_private_key(
     if passphrase.len() > 1024 {
         return Err(INTERRUPTED_OR_CANCELLED.into());
     }
-    let find = |pem: &[u8], marker: &[u8]| pem.windows(marker.len()).position(|w| w == marker);
-    let Some(start) = find(pem, BEGIN) else {
+    let Some(start) = pem.windows(BEGIN.len()).position(|w| w == BEGIN) else {
         return Err(UNSUPPORTED.into());
     };
-    let end = find(&pem[start..], END).map_or(pem.len(), |end| start + end + END.len());
+    // rustls's PEM reader skips ENCRYPTED PRIVATE KEY blocks; relabel a copy as PRIVATE KEY
+    let pem =
+        String::from_utf8_lossy(&pem[start..]).replacen("ENCRYPTED PRIVATE KEY", "PRIVATE KEY", 2);
+    let der =
+        PrivatePkcs8KeyDer::from_pem_slice(pem.as_bytes()).map_err(|_| DECODER_UNSUPPORTED)?;
     let decrypt = || -> pkcs8::Result<SecretDocument> {
-        let pem = std::str::from_utf8(&pem[start..end]).map_err(pkcs8::der::Error::from)?;
-        let (_, der) = SecretDocument::from_pem(pem)?;
-        let key = EncryptedPrivateKeyInfoRef::try_from(der.as_bytes())?.decrypt(passphrase)?;
+        let key =
+            EncryptedPrivateKeyInfoRef::try_from(der.secret_pkcs8_der())?.decrypt(passphrase)?;
         PrivateKeyInfoRef::try_from(key.as_bytes())?;
         Ok(key)
     };
@@ -51,8 +53,6 @@ pub(crate) fn decrypt_private_key(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-
-    use rustls::pki_types::pem::PemObject;
 
     use super::*;
     use crate::TlsError;

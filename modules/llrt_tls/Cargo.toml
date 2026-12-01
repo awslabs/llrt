@@ -37,9 +37,6 @@ itoa = { version = "1", default-features = false, optional = true }
 webpki-roots = { version = "1", default-features = false, optional = true }
 rustls-native-certs = { version = "0.8", default-features = false, optional = true }
 tracing = { version = "0.1", default-features = false, optional = true }
-pkcs8 = { version = "0.11", features = [
-  "pem",
-  "sha1-insecure",
-], default-features = false, optional = true }
+pkcs8 = { version = "0.11", features = ["sha1-insecure"], default-features = false, optional = true }
 
 [dev-dependencies]
