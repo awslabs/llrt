@@ -16,7 +16,7 @@ path = "src/lib.rs"
 [dependencies]
 llrt_encoding = { workspace = true }
 llrt_utils = { workspace = true, default-features = false }
-rquickjs = { version = "0.14", features = ["std"], default-features = false }
+rquickjs = { version = "0.15", features = ["std"], default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", default-features = false }

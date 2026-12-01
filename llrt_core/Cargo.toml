@@ -71,7 +71,7 @@ rand = { version = "0.10", features = [
   "alloc",
   "thread_rng",
 ], default-features = false }
-rquickjs = { version = "0.14", features = [
+rquickjs = { version = "0.15", features = [
   "futures",
   "parallel",
   "rust-alloc",
@@ -94,14 +94,14 @@ md-5 = { version = "0.11", default-features = false }
 [build-dependencies]
 llrt_build = { workspace = true }
 phf_codegen = { version = "0.14", default-features = false }
-rquickjs = { version = "0.14", default-features = false }
+rquickjs = { version = "0.15", default-features = false }
 zstd = { version = "0.14", default-features = false, features = ["zdict_builder"] }
 walkdir = { version = "2", default-features = false }
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false }
 llrt_test = { workspace = true }
-rquickjs = { version = "0.14", default-features = false }
+rquickjs = { version = "0.15", default-features = false }
 wiremock = { version = "0.6", default-features = false }
 
 [[bench]]

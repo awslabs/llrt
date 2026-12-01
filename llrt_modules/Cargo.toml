@@ -132,7 +132,7 @@ llrt_hooking = { workspace = true }
 llrt_json = { workspace = true }
 llrt_utils = { workspace = true, default-features = true }
 once_cell = { version = "1", features = ["std"], default-features = false }
-rquickjs = { version = "0.14", features = ["loader"], default-features = false }
+rquickjs = { version = "0.15", features = ["loader"], default-features = false }
 simd-json = { version = "0.19", default-features = false }
 tokio = { version = "1", default-features = false }
 tracing = { version = "0.1", default-features = false }

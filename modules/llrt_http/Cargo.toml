@@ -69,7 +69,7 @@ llrt_exceptions = { workspace = true }
 llrt_tls = { workspace = true, default-features = false }
 llrt_utils = { workspace = true, default-features = false }
 once_cell = { version = "1", features = ["std"], default-features = false }
-rquickjs = { version = "0.14", features = [
+rquickjs = { version = "0.15", features = [
   "either",
   "std",
 ], default-features = false }

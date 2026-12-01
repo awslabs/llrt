@@ -17,6 +17,8 @@ use crossterm::{
     terminal::{disable_raw_mode, enable_raw_mode, Clear, ClearType},
 };
 
+use llrt_core::runtime::JobError;
+
 use crate::base::libs::{
     logging::format_values,
     utils::{error::ErrorExtensions, result::ResultExt},
@@ -56,7 +58,7 @@ async fn process_input(ctx: &Ctx<'_>, input: &str, tty: bool) -> String {
     }
 }
 
-pub(crate) async fn run_repl(ctx: &AsyncContext) {
+pub(crate) async fn run_repl(ctx: &AsyncContext) -> std::result::Result<(), JobError> {
     let is_tty = stdout().is_terminal();
     ctx.async_with(async |ctx| {
         println!(
@@ -220,7 +222,7 @@ pub(crate) async fn run_repl(ctx: &AsyncContext) {
         Ok::<_, Error>(())
     })
     .await
-    .expect("Failed to run REPL")
+    .map(|result| result.expect("Failed to run REPL"))
 }
 
 fn write_history(history: &VecDeque<String>, history_file: Option<&Path>) {

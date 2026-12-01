@@ -17,7 +17,7 @@ llrt_context = { workspace = true }
 llrt_events = { workspace = true }
 llrt_stream = { workspace = true }
 llrt_utils = { workspace = true, default-features = false }
-rquickjs = { version = "0.14", default-features = false }
+rquickjs = { version = "0.15", default-features = false }
 tokio = { version = "1", features = ["process"], default-features = false }
 
 [target.'cfg(unix)'.dependencies]
