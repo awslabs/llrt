@@ -14,7 +14,7 @@ pub(crate) fn decrypt_private_key(
     passphrase: Option<&[u8]>,
 ) -> Result<PrivateKeyDer<'static>, BoxError> {
     const BEGIN: &[u8] = b"-----BEGIN ENCRYPTED PRIVATE KEY-----";
-    const UNSUPPORTED: &str = "Invalid key: unsupported key encryption";
+    const UNSUPPORTED: &str = "Invalid key: unsupported encryption algorithm";
 
     // No passphrase is an empty one, and OpenSSL reads at most 1024 bytes
     let passphrase = passphrase.unwrap_or_default();
@@ -103,7 +103,10 @@ mod tests {
             "ec-encrypted-des3.key",
         ] {
             let e = error(name, Some(PASSPHRASE));
-            assert_eq!(e.to_string(), "Invalid key: unsupported key encryption");
+            assert_eq!(
+                e.to_string(),
+                "Invalid key: unsupported encryption algorithm"
+            );
         }
     }
 

@@ -1720,7 +1720,7 @@ mod tests {
         feature = "tls-openssl"
     ))]
     const UNSUPPORTED_KEY_ERROR: &str =
-        "Failed to build TLS config. Invalid key: unsupported key encryption";
+        "Failed to build TLS config. Invalid key: unsupported encryption algorithm";
 
     #[cfg(any(
         feature = "tls-ring",
