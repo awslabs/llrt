@@ -4,36 +4,39 @@ use jiff::{civil::Date, Span};
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Result};
 
-use super::{CalendarDateFields, CalendarOps, DateFields};
+use super::{
+    CalendarDateFields, CalendarOps, DateFields, DAY_OUT_OF_RANGE, INVALID_ISO_DATE, MISSING_DAY,
+    MISSING_MONTH_OR_MONTH_CODE, MISSING_YEAR, MONTH_OUT_OF_RANGE, YEAR_OUT_OF_RANGE,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Iso8601Calendar;
 
 impl CalendarOps for Iso8601Calendar {
     fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields) -> Result<Date> {
-        let year = fields.year.or_throw_type(ctx, "Missing year")?;
+        let year = fields.year.or_throw_type(ctx, MISSING_YEAR)?;
         let month = fields
             .iso_month(ctx)?
-            .or_throw_type(ctx, "Missing month or monthCode")?;
-        let day = fields.day.or_throw_type(ctx, "Missing day")?;
+            .or_throw_type(ctx, MISSING_MONTH_OR_MONTH_CODE)?;
+        let day = fields.day.or_throw_type(ctx, MISSING_DAY)?;
         Date::new(
-            i16::try_from(year).or_throw_range(ctx, "year out of range")?,
-            i8::try_from(month).or_throw_range(ctx, "month out of range")?,
-            i8::try_from(day).or_throw_range(ctx, "day out of range")?,
+            i16::try_from(year).or_throw_range(ctx, YEAR_OUT_OF_RANGE)?,
+            i8::try_from(month).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?,
+            i8::try_from(day).or_throw_range(ctx, DAY_OUT_OF_RANGE)?,
         )
-        .or_throw_range(ctx, "Invalid ISO date")
+        .or_throw_range(ctx, INVALID_ISO_DATE)
     }
 
     fn date_with_fields(&self, ctx: &Ctx<'_>, date: &Date, fields: &DateFields) -> Result<Date> {
         let mut builder = date.with();
         if let Some(v) = fields.year {
-            builder = builder.year(i16::try_from(v).or_throw_range(ctx, "year out of range")?);
+            builder = builder.year(i16::try_from(v).or_throw_range(ctx, YEAR_OUT_OF_RANGE)?);
         }
         if let Some(v) = fields.iso_month(ctx)? {
-            builder = builder.month(i8::try_from(v).or_throw_range(ctx, "month out of range")?);
+            builder = builder.month(i8::try_from(v).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?);
         }
         if let Some(v) = fields.day {
-            builder = builder.day(i8::try_from(v).or_throw_range(ctx, "day out of range")?);
+            builder = builder.day(i8::try_from(v).or_throw_range(ctx, DAY_OUT_OF_RANGE)?);
         }
         builder.build().or_throw_range(ctx, "")
     }
@@ -59,7 +62,12 @@ impl CalendarOps for Iso8601Calendar {
     }
 
     fn month_code(&self, date: &Date) -> String {
-        format!("M{:02}", date.month())
+        let month = date.month() as u8;
+        let mut code = String::with_capacity(3);
+        code.push('M');
+        code.push(char::from(b'0' + month / 10));
+        code.push(char::from(b'0' + month % 10));
+        code
     }
 
     fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date> {

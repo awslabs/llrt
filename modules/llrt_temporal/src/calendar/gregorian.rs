@@ -4,7 +4,11 @@ use jiff::{civil::Date, Span};
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Exception, Result};
 
-use super::{CalendarDateFields, CalendarOps, DateFields, Iso8601Calendar};
+use super::{
+    CalendarDateFields, CalendarOps, DateFields, Iso8601Calendar, DAY_OUT_OF_RANGE,
+    ERA_YEAR_OUT_OF_RANGE, INVALID_GREGORIAN_DATE, MISSING_DAY, MISSING_MONTH_OR_MONTH_CODE,
+    MISSING_YEAR_OR_ERA_AND_ERA_YEAR, MONTH_OUT_OF_RANGE, YEAR_OUT_OF_RANGE,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GregorianCalendar;
@@ -16,7 +20,7 @@ impl DateFields {
                 "ce" | "ad" => year,
                 "bce" | "bc" => 1_i32
                     .checked_sub(year)
-                    .or_throw_range(ctx, "eraYear out of range")?,
+                    .or_throw_range(ctx, ERA_YEAR_OUT_OF_RANGE)?,
                 _ => return Err(Exception::throw_range(ctx, "Invalid Gregorian era")),
             }),
             (None, None) => None,
@@ -34,19 +38,19 @@ impl DateFields {
             .year
             .or(era_year)
             .or_else(|| original.map(|date| i32::from(date.year())))
-            .or_throw_type(ctx, "Missing year or era and eraYear")?;
+            .or_throw_type(ctx, MISSING_YEAR_OR_ERA_AND_ERA_YEAR)?;
         let month = self
             .iso_month(ctx)?
             .or_else(|| original.map(|date| i32::from(date.month())))
-            .or_throw_type(ctx, "Missing month or monthCode")?;
+            .or_throw_type(ctx, MISSING_MONTH_OR_MONTH_CODE)?;
         let day = self
             .day
             .or_else(|| original.map(|date| i32::from(date.day())))
-            .or_throw_type(ctx, "Missing day")?;
+            .or_throw_type(ctx, MISSING_DAY)?;
 
-        let year = i16::try_from(year).or_throw_range(ctx, "year out of range")?;
-        let month = i8::try_from(month).or_throw_range(ctx, "month out of range")?;
-        let day = i8::try_from(day).or_throw_range(ctx, "day out of range")?;
+        let year = i16::try_from(year).or_throw_range(ctx, YEAR_OUT_OF_RANGE)?;
+        let month = i8::try_from(month).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?;
+        let day = i8::try_from(day).or_throw_range(ctx, DAY_OUT_OF_RANGE)?;
         match original {
             Some(date) => date
                 .with()
@@ -54,8 +58,8 @@ impl DateFields {
                 .month(month)
                 .day(day)
                 .build()
-                .or_throw_range(ctx, "Invalid Gregorian date"),
-            None => Date::new(year, month, day).or_throw_range(ctx, "Invalid Gregorian date"),
+                .or_throw_range(ctx, INVALID_GREGORIAN_DATE),
+            None => Date::new(year, month, day).or_throw_range(ctx, INVALID_GREGORIAN_DATE),
         }
     }
 }

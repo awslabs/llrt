@@ -4,7 +4,10 @@ use jiff::civil::Time;
 use llrt_utils::result::ResultExt;
 use rquickjs::{Coerced, Ctx, Exception, FromJs, Object, Result, Value};
 
-use super::CalendarOps;
+use super::{
+    CalendarOps, HOUR_OUT_OF_RANGE, INVALID_TIME, MICROSECOND_OUT_OF_RANGE,
+    MILLISECOND_OUT_OF_RANGE, MINUTE_OUT_OF_RANGE, NANOSECOND_OUT_OF_RANGE, SECOND_OUT_OF_RANGE,
+};
 
 #[derive(Default)]
 pub(crate) struct DateFields {
@@ -129,29 +132,27 @@ impl TimeFields {
     pub(crate) fn resolve(&self, ctx: &Ctx<'_>, original: Time) -> Result<Time> {
         let mut builder = original.with();
         if let Some(value) = self.hour {
-            builder = builder.hour(i8::try_from(value).or_throw_range(ctx, "hour out of range")?);
+            builder = builder.hour(i8::try_from(value).or_throw_range(ctx, HOUR_OUT_OF_RANGE)?);
         }
         if let Some(value) = self.minute {
-            builder =
-                builder.minute(i8::try_from(value).or_throw_range(ctx, "minute out of range")?);
+            builder = builder.minute(i8::try_from(value).or_throw_range(ctx, MINUTE_OUT_OF_RANGE)?);
         }
         if let Some(value) = self.second {
-            builder =
-                builder.second(i8::try_from(value).or_throw_range(ctx, "second out of range")?);
+            builder = builder.second(i8::try_from(value).or_throw_range(ctx, SECOND_OUT_OF_RANGE)?);
         }
         if let Some(value) = self.millisecond {
             builder = builder
-                .millisecond(i16::try_from(value).or_throw_range(ctx, "millisecond out of range")?);
+                .millisecond(i16::try_from(value).or_throw_range(ctx, MILLISECOND_OUT_OF_RANGE)?);
         }
         if let Some(value) = self.microsecond {
             builder = builder
-                .microsecond(i16::try_from(value).or_throw_range(ctx, "microsecond out of range")?);
+                .microsecond(i16::try_from(value).or_throw_range(ctx, MICROSECOND_OUT_OF_RANGE)?);
         }
         if let Some(value) = self.nanosecond {
             builder = builder
-                .nanosecond(i16::try_from(value).or_throw_range(ctx, "nanosecond out of range")?);
+                .nanosecond(i16::try_from(value).or_throw_range(ctx, NANOSECOND_OUT_OF_RANGE)?);
         }
-        builder.build().or_throw_range(ctx, "Invalid time")
+        builder.build().or_throw_range(ctx, INVALID_TIME)
     }
 }
 

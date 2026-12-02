@@ -15,6 +15,26 @@ pub(crate) use fields::{DateFields, FieldSet, PreparedFields};
 use gregorian::GregorianCalendar;
 use iso8601::Iso8601Calendar;
 
+const MISSING_YEAR: &str = "Missing year";
+const MISSING_YEAR_OR_ERA_AND_ERA_YEAR: &str = "Missing year or era and eraYear";
+const MISSING_MONTH_OR_MONTH_CODE: &str = "Missing month or monthCode";
+const MISSING_DAY: &str = "Missing day";
+
+const YEAR_OUT_OF_RANGE: &str = "year out of range";
+const ERA_YEAR_OUT_OF_RANGE: &str = "eraYear out of range";
+const MONTH_OUT_OF_RANGE: &str = "month out of range";
+const DAY_OUT_OF_RANGE: &str = "day out of range";
+const HOUR_OUT_OF_RANGE: &str = "hour out of range";
+const MINUTE_OUT_OF_RANGE: &str = "minute out of range";
+const SECOND_OUT_OF_RANGE: &str = "second out of range";
+const MILLISECOND_OUT_OF_RANGE: &str = "millisecond out of range";
+const MICROSECOND_OUT_OF_RANGE: &str = "microsecond out of range";
+const NANOSECOND_OUT_OF_RANGE: &str = "nanosecond out of range";
+
+const INVALID_GREGORIAN_DATE: &str = "Invalid Gregorian date";
+const INVALID_ISO_DATE: &str = "Invalid ISO date";
+const INVALID_TIME: &str = "Invalid time";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CalendarDateFields {
     pub(crate) era: Option<&'static str>,
