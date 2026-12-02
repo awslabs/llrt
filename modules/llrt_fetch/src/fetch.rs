@@ -1883,7 +1883,7 @@ mod tests {
                 let traditional = if cfg!(feature = "tls-openssl") {
                     hello.clone()
                 } else {
-                    format!("Error: {UNSUPPORTED_KEY_ERROR}")
+                    ["Error: ", UNSUPPORTED_KEY_ERROR].concat()
                 };
                 assert_eq!(result, [hello, traditional]);
             })
@@ -1966,14 +1966,16 @@ mod tests {
                     )
                 };
                 let openssl = cfg!(feature = "tls-openssl");
-                let bad_decrypt = format!(
+                let bad_decrypt = [
                     "Error|error:1C800064:Provider routines::bad decrypt|ERR_OSSL_BAD_DECRYPT|\
-                     Provider routines|bad decrypt|{openssl}"
-                );
+                     Provider routines|bad decrypt|",
+                    if openssl { "true" } else { "false" },
+                ]
+                .concat();
                 let traditional = if openssl {
                     bad_decrypt.clone()
                 } else {
-                    format!("Error|{UNSUPPORTED_KEY_ERROR}||||false")
+                    ["Error|", UNSUPPORTED_KEY_ERROR, "||||false"].concat()
                 };
                 let too_long = "Error|error:07880109:common libcrypto routines::interrupted or cancelled|\
                                 ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED|common libcrypto routines|\

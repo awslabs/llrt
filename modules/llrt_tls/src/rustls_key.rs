@@ -29,13 +29,7 @@ pub(crate) fn decrypt_private_key(
         String::from_utf8_lossy(&pem[start..]).replacen("ENCRYPTED PRIVATE KEY", "PRIVATE KEY", 2);
     let der =
         PrivatePkcs8KeyDer::from_pem_slice(pem.as_bytes()).map_err(|_| DECODER_UNSUPPORTED)?;
-    let decrypt = || -> pkcs8::Result<SecretDocument> {
-        let key =
-            EncryptedPrivateKeyInfoRef::try_from(der.secret_pkcs8_der())?.decrypt(passphrase)?;
-        PrivateKeyInfoRef::try_from(key.as_bytes())?;
-        Ok(key)
-    };
-    let key = decrypt().map_err(|e| -> BoxError {
+    let key = decrypt(der.secret_pkcs8_der(), passphrase).map_err(|e| -> BoxError {
         match e {
             pkcs8::Error::EncryptedPrivateKey(pkcs5::Error::DecryptFailed) => BAD_DECRYPT.into(),
             pkcs8::Error::EncryptedPrivateKey(
@@ -48,6 +42,12 @@ pub(crate) fn decrypt_private_key(
         }
     })?;
     Ok(PrivateKeyDer::Pkcs8(key.as_bytes().to_vec().into()))
+}
+
+fn decrypt(der: &[u8], passphrase: &[u8]) -> pkcs8::Result<SecretDocument> {
+    let key = EncryptedPrivateKeyInfoRef::try_from(der)?.decrypt(passphrase)?;
+    PrivateKeyInfoRef::try_from(key.as_bytes())?;
+    Ok(key)
 }
 
 #[cfg(test)]
