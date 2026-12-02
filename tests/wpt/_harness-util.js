@@ -130,16 +130,36 @@ function attachCompletion(
   });
 }
 
+// WPT metadata is declared as `// META: key=value` comments. Parse them as
+// plain lines so callers don't depend on the exact spacing or line shape.
+function parseMeta(source) {
+  const meta = new Map();
+  for (const line of source.split("\n")) {
+    let comment = line.trimStart();
+    if (!comment.startsWith("//")) continue;
+    comment = comment.slice(2).trimStart();
+    if (!comment.startsWith("META:")) continue;
+    const entry = comment.slice("META:".length).trim();
+    const separator = entry.indexOf("=");
+    if (separator <= 0) continue;
+    const key = entry.slice(0, separator).trim();
+    const value = entry.slice(separator + 1).trim();
+    const values = meta.get(key);
+    if (values) values.push(value);
+    else meta.set(key, [value]);
+  }
+  return meta;
+}
+
 // Resolve a `// META: script=...` path against `testDir` first (for same-dir
 // helpers), then the `wpt/` root (for paths starting with `/`).
 export function loadMetaScripts(source, testDir) {
+  if (!testDir) return "";
   let out = "";
-  if (!testDir) return out;
-  for (const [, rel] of source.matchAll(/\/\/\s*META:\s*script=(.+)/g)) {
-    const trimmed = rel.trim();
+  for (const rel of parseMeta(source).get("script") ?? []) {
     for (const base of [testDir, WPT_DIR]) {
       try {
-        out += fs.readFileSync(path.resolve(base, trimmed), "utf8") + "\n";
+        out += fs.readFileSync(path.resolve(base, rel), "utf8") + "\n";
         break;
       } catch {}
     }
@@ -201,10 +221,10 @@ function baseRunSuite(
   describe(finalSubDir, () => {
     for (const file of testFiles) {
       const source = fs.readFileSync(path.join(targetDir, file), "utf8");
-      // Upstream WPT gives `timeout=long` files 60s, which assumes an optimized
-      // engine. These run against a debug build, where CPU-heavy files (e.g.
-      // TurboSHAKE digests) already take ~60s on CI, so allow more headroom.
-      const timeout = /^\s*\/\/\s*META:\s*timeout=long\s*$/m.test(source)
+      // Upstream WPT's 60s budget for `timeout=long` files assumes an optimized
+      // engine. Even on the optimized `wpt` profile a loaded CI runner is much
+      // slower than a browser, so keep extra headroom.
+      const timeout = parseMeta(source).get("timeout")?.includes("long")
         ? 120_000
         : undefined;
       it(
