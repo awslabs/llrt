@@ -201,8 +201,11 @@ function baseRunSuite(
   describe(finalSubDir, () => {
     for (const file of testFiles) {
       const source = fs.readFileSync(path.join(targetDir, file), "utf8");
+      // Upstream WPT gives `timeout=long` files 60s, which assumes an optimized
+      // engine. These run against a debug build, where CPU-heavy files (e.g.
+      // TurboSHAKE digests) already take ~60s on CI, so allow more headroom.
       const timeout = /^\s*\/\/\s*META:\s*timeout=long\s*$/m.test(source)
-        ? 60_000
+        ? 120_000
         : undefined;
       it(
         `should pass ${file} tests`,
