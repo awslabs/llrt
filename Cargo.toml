@@ -111,3 +111,10 @@ panic = "abort"
 
 [profile.test]
 opt-level = 3
+
+# The WPT harness drives the CLI through `cargo run`. Optimize that build so
+# CPU-heavy suites (WebCrypto digest, Temporal) finish well within their WPT
+# timeouts instead of running the interpreter and crypto at opt-level 0.
+[profile.wpt]
+inherits = "dev"
+opt-level = 3

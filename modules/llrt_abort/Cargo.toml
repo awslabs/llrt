@@ -20,7 +20,7 @@ sleep-tokio = ["tokio"]
 llrt_exceptions = { workspace = true }
 llrt_events = { workspace = true }
 llrt_utils = { workspace = true, default-features = false }
-rquickjs = { version = "0.14", default-features = false }
+rquickjs = { version = "0.15", default-features = false }
 
 # Optional
 llrt_timers = { workspace = true, optional = true }

@@ -16,7 +16,7 @@ llrt_encoding = { workspace = true }
 llrt_logging = { workspace = true }
 llrt_stream_web = { workspace = true }
 llrt_utils = { workspace = true, default-features = false }
-rquickjs = { version = "0.14", default-features = false }
+rquickjs = { version = "0.15", default-features = false }
 
 [dev-dependencies]
 llrt_test = { workspace = true }

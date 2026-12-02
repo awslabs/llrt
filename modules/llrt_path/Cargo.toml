@@ -12,7 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 llrt_utils = { workspace = true, default-features = false }
-rquickjs = { version = "0.14", features = ["std"], default-features = false }
+rquickjs = { version = "0.15", features = ["std"], default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 memchr = { version = "2", default-features = false }
