@@ -130,13 +130,18 @@ function attachCompletion(
   });
 }
 
-// WPT metadata is declared as `// META: key=value` comments. Parse them as
-// plain lines so callers don't depend on the exact spacing or line shape.
+// WPT metadata is declared as `// META: key=value` comments in the file
+// header. Parse that header only, stopping at the first line of test code.
 function parseMeta(source) {
   const meta = new Map();
-  for (const line of source.split("\n")) {
-    let comment = line.trimStart();
-    if (!comment.startsWith("//")) continue;
+  let offset = 0;
+  while (offset < source.length) {
+    const newline = source.indexOf("\n", offset);
+    const end = newline === -1 ? source.length : newline;
+    let comment = source.slice(offset, end).trim();
+    offset = end + 1;
+    if (!comment) continue;
+    if (!comment.startsWith("//")) break;
     comment = comment.slice(2).trimStart();
     if (!comment.startsWith("META:")) continue;
     const entry = comment.slice("META:".length).trim();
