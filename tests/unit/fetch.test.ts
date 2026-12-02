@@ -530,6 +530,27 @@ describe("fetch", () => {
     await expect(res.text()).rejects.toThrow();
   });
 
+  it("should not leave a pending exception after reading a body", async () => {
+    const res = await fetch(streamingUrl);
+    await res.text();
+
+    const mod = await import(
+      `${process.cwd()}/fixtures/primitive-handler.mjs`
+    );
+    expect(mod.handler()).toEqual("hello");
+  });
+
+  it("should not leave a pending exception after enqueueing a byte chunk", async () => {
+    const res = new Response(new Uint8Array([1, 2, 3]));
+    const reader = res.body.getReader();
+    await reader.read();
+
+    const mod = await import(
+      `${process.cwd()}/fixtures/throwing-handler.mjs`
+    );
+    expect(typeof mod.handler).toEqual("function");
+  });
+
   it("should clone response and read both bodies", async () => {
     const res = await fetch("data:text/plain,hello%20world");
     const cloned = res.clone();

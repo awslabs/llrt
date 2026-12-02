@@ -620,7 +620,7 @@ impl<'js> Request<'js> {
             BodyVariant::Provided(provided) => {
                 let provided = provided
                     .take()
-                    .ok_or(Exception::throw_type(ctx, "Body is already read"))?;
+                    .ok_or_else(|| Exception::throw_type(ctx, "Body is already read"))?;
                 drop(body_guard);
 
                 if let Some(stream) = provided
