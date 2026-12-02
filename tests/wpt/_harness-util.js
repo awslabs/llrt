@@ -130,8 +130,9 @@ function attachCompletion(
   });
 }
 
-// WPT metadata is declared as `// META: key=value` comments in the file
-// header. Parse that header only, stopping at the first line of test code.
+// WPT metadata is a contiguous block of `// META: key=value` comments at the
+// top of the file. The first line that isn't one of those ends the block,
+// matching tools/manifest/sourcefile.py's read_script_metadata().
 function parseMeta(source) {
   const meta = new Map();
   let offset = 0;
@@ -140,13 +141,12 @@ function parseMeta(source) {
     const end = newline === -1 ? source.length : newline;
     let comment = source.slice(offset, end).trim();
     offset = end + 1;
-    if (!comment) continue;
     if (!comment.startsWith("//")) break;
     comment = comment.slice(2).trimStart();
-    if (!comment.startsWith("META:")) continue;
+    if (!comment.startsWith("META:")) break;
     const entry = comment.slice("META:".length).trim();
     const separator = entry.indexOf("=");
-    if (separator <= 0) continue;
+    if (separator <= 0) break;
     const key = entry.slice(0, separator).trim();
     const value = entry.slice(separator + 1).trim();
     const values = meta.get(key);
