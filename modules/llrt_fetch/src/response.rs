@@ -917,7 +917,7 @@ impl<'js> Response<'js> {
                         .write()
                         .unwrap()
                         .take()
-                        .ok_or(Exception::throw_type(ctx, "Body is already read"))?;
+                        .ok_or_else(|| Exception::throw_type(ctx, "Body is already read"))?;
                     let encoding = enc.take();
                     drop(body_guard);
 
@@ -1015,7 +1015,7 @@ async fn take_incoming<'js>(
         .write()
         .unwrap()
         .take()
-        .ok_or(Exception::throw_type(ctx, "Body is already read"))?;
+        .ok_or_else(|| Exception::throw_type(ctx, "Body is already read"))?;
 
     let has_decoder = content_encoding.is_some_and(|e| !matches!(e, "" | "identity"));
 
@@ -1066,7 +1066,7 @@ async fn take_provided<'js>(
         }
     };
 
-    let provided = provided.ok_or(Exception::throw_type(ctx, "Body is already read"))?;
+    let provided = provided.ok_or_else(|| Exception::throw_type(ctx, "Body is already read"))?;
 
     if let Some(stream) = provided
         .as_object()
