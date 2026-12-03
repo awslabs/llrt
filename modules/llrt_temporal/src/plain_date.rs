@@ -15,10 +15,10 @@ use rquickjs::{
     Class, Ctx, Exception, JsLifetime, Object, Result, Value,
 };
 
-use crate::utils::calendar::{split_calendar_annotation, Calendar};
 use crate::utils::date::{fill_from_iter, DateExt};
 use crate::utils::parse_temporal_calendar;
 
+use super::calendar::{split_calendar_annotation, Calendar};
 use super::duration::Duration;
 use super::plain_date_time::PlainDateTime;
 use super::zoned_date_time::ZonedDateTime;
@@ -38,7 +38,9 @@ impl PlainDate {
     #[qjs(constructor)]
     fn new<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> Result<Self> {
         let obj = Self::fill_object(&ctx, &args)?;
-        Self::from_object(&ctx, &obj)
+        let date = Date::from_object(&ctx, &obj)?;
+        let ca = Calendar::from_object(&ctx, &obj)?;
+        Ok(Self { inner: date, ca })
     }
 
     #[qjs(static)]
@@ -80,9 +82,9 @@ impl PlainDate {
     fn add(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
         let span = duration.into_inner();
-        let zoned = self.inner.checked_add(span).or_throw_range(&ctx, "")?;
+        let date = self.ca.ops(&ctx)?.date_add(&ctx, &self.inner, span)?;
         let ca = self.ca.clone();
-        Ok(Self { inner: zoned, ca })
+        Ok(Self { inner: date, ca })
     }
 
     fn equals(&self, ctx: Ctx<'_>, other: Value<'_>) -> Result<bool> {
@@ -90,14 +92,16 @@ impl PlainDate {
         Ok(self.inner == other.inner && self.ca == other.ca)
     }
 
-    fn since(&self, other: Self) -> Duration {
-        Duration::new_object(self.inner - other.inner)
+    fn since(&self, ctx: Ctx<'_>, other: Self) -> Result<Duration> {
+        Ok(Duration::new_object(
+            self.ca.ops(&ctx)?.date_until(&other.inner, &self.inner),
+        ))
     }
 
     fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
         let span = duration.into_inner();
-        let date = self.inner.checked_sub(span).or_throw_range(&ctx, "")?;
+        let date = self.ca.ops(&ctx)?.date_subtract(&ctx, &self.inner, span)?;
         let ca = self.ca.clone();
         Ok(Self { inner: date, ca })
     }
@@ -129,8 +133,10 @@ impl PlainDate {
         Ok(ZonedDateTime::new_object(zoned, ca))
     }
 
-    fn until(&self, other: Self) -> Duration {
-        Duration::new_object(other.inner - self.inner)
+    fn until(&self, ctx: Ctx<'_>, other: Self) -> Result<Duration> {
+        Ok(Duration::new_object(
+            self.ca.ops(&ctx)?.date_until(&self.inner, &other.inner),
+        ))
     }
 
     fn value_of(&self, ctx: Ctx<'_>) -> Result<()> {
@@ -141,7 +147,7 @@ impl PlainDate {
     }
 
     fn with(&self, ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
-        let date = self.inner.date_with(&ctx, &info)?;
+        let date = self.inner.date_with_calendar(&ctx, &info, &self.ca)?;
         let ca = self.ca.clone();
         Ok(Self { inner: date, ca })
     }
@@ -152,38 +158,78 @@ impl PlainDate {
     }
 
     #[qjs(get)]
-    fn day(&self) -> i8 {
-        self.inner.day()
+    fn day(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).day)
     }
 
     #[qjs(get)]
-    fn day_of_year(&self) -> i16 {
-        self.inner.day_of_year()
+    fn day_of_week(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).day_of_week)
     }
 
     #[qjs(get)]
-    fn days_in_month(&self) -> i8 {
-        self.inner.days_in_month()
+    fn day_of_year(&self, ctx: Ctx<'_>) -> Result<i16> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).day_of_year)
     }
 
     #[qjs(get)]
-    fn days_in_year(&self) -> i16 {
-        self.inner.days_in_year()
+    fn days_in_month(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).days_in_month)
     }
 
     #[qjs(get)]
-    fn in_leap_year(&self) -> bool {
-        self.inner.in_leap_year()
+    fn days_in_week(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).days_in_week)
     }
 
     #[qjs(get)]
-    fn month(&self) -> i8 {
-        self.inner.month()
+    fn days_in_year(&self, ctx: Ctx<'_>) -> Result<i16> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).days_in_year)
     }
 
     #[qjs(get)]
-    fn year(&self) -> i16 {
-        self.inner.year()
+    fn era(&self, ctx: Ctx<'_>) -> Result<Option<&'static str>> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).era)
+    }
+
+    #[qjs(get)]
+    fn era_year(&self, ctx: Ctx<'_>) -> Result<Option<i32>> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).era_year)
+    }
+
+    #[qjs(get)]
+    fn in_leap_year(&self, ctx: Ctx<'_>) -> Result<bool> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).in_leap_year)
+    }
+
+    #[qjs(get)]
+    fn month(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).month)
+    }
+
+    #[qjs(get)]
+    fn month_code(&self, ctx: Ctx<'_>) -> Result<String> {
+        Ok(self.ca.ops(&ctx)?.month_code(&self.inner))
+    }
+
+    #[qjs(get)]
+    fn months_in_year(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).months_in_year)
+    }
+
+    #[qjs(get)]
+    fn week_of_year(&self, ctx: Ctx<'_>) -> Result<Option<i8>> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).week_of_year)
+    }
+
+    #[qjs(get)]
+    fn year(&self, ctx: Ctx<'_>) -> Result<i16> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).year)
+    }
+
+    #[qjs(get)]
+    fn year_of_week(&self, ctx: Ctx<'_>) -> Result<Option<i16>> {
+        Ok(self.ca.ops(&ctx)?.fields(&self.inner).year_of_week)
     }
 
     #[qjs(prop, rename = PredefinedAtom::SymbolToStringTag, configurable)]
@@ -201,8 +247,8 @@ impl PlainDate {
     }
 
     pub(crate) fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Self> {
-        let date = Date::from_object(ctx, obj)?;
         let ca = Calendar::from_object(ctx, obj)?;
+        let date = Date::from_object_with_calendar(ctx, obj, &ca)?;
         Ok(Self { inner: date, ca })
     }
 

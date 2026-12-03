@@ -10,10 +10,10 @@ use rquickjs::{
     Result, Value,
 };
 
-use crate::utils::calendar::Calendar;
 use crate::utils::time::{fill_from_iter, TimeExt};
 use crate::utils::time_round::TimeRoundOption;
 
+use super::calendar::Calendar;
 use super::duration::Duration;
 use super::plain_date_time::PlainDateTime;
 use super::zoned_date_time::ZonedDateTime;

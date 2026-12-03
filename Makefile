@@ -293,7 +293,7 @@ test-wpt: setup-wpt js
 		[ -n "$$ready" ] || { echo " timeout."; cat wpt_server.log; exit 1; }; \
 	done; \
 	npx pretty-quick --pattern "tests/wpt/**/*.{js,ts,json}"; \
-	TEST_REPORT_FILE=wpt_errors.txt cargo run --features intl402 -- test -d $(BUNDLE_DIR)/js/__tests__/$(TEST_SUB_DIR); \
+	TEST_REPORT_FILE=wpt_errors.txt cargo run --profile wpt --features intl402 -- test -d $(BUNDLE_DIR)/js/__tests__/$(TEST_SUB_DIR); \
 	kill $$WPT_PID 2>/dev/null
 
 # Run the WPT suite and compare the failing-test list (wpt_errors.txt, written

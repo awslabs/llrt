@@ -4,46 +4,53 @@ use jiff::civil::Date;
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Object, Result, Value};
 
+use crate::calendar::{Calendar, FieldSet, PreparedFields};
+
 pub(crate) trait DateExt {
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Date>;
-    fn date_with(&self, ctx: &Ctx<'_>, value: &Value<'_>) -> Result<Date>;
+    fn from_object_with_calendar(
+        ctx: &Ctx<'_>,
+        obj: &Object<'_>,
+        calendar: &Calendar,
+    ) -> Result<Date>;
+    fn date_with_calendar(
+        &self,
+        ctx: &Ctx<'_>,
+        value: &Value<'_>,
+        calendar: &Calendar,
+    ) -> Result<Date>;
 }
 
 impl DateExt for Date {
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Self> {
-        from_obj(ctx, obj)
+        let year = obj.get::<_, i16>("year").or_throw_range(ctx, "")?;
+        let month = obj.get::<_, i8>("month").or_throw_range(ctx, "")?;
+        let day = obj.get::<_, i8>("day").or_throw_range(ctx, "")?;
+        Date::new(year, month, day).or_throw_range(ctx, "")
     }
 
-    fn date_with(&self, ctx: &Ctx<'_>, value: &Value<'_>) -> Result<Self> {
+    fn from_object_with_calendar(
+        ctx: &Ctx<'_>,
+        obj: &Object<'_>,
+        calendar: &Calendar,
+    ) -> Result<Self> {
+        let ops = calendar.ops(ctx)?;
+        let fields = PreparedFields::read(ctx, obj, ops, FieldSet::Date)?;
+        ops.date_from_fields(ctx, &fields.date)
+    }
+
+    fn date_with_calendar(
+        &self,
+        ctx: &Ctx<'_>,
+        value: &Value<'_>,
+        calendar: &Calendar,
+    ) -> Result<Self> {
         let obj = value
             .as_object()
             .or_throw_type(ctx, "Cannot convert value to object")?;
-
-        into_date(ctx, self, obj)
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(ctx)?, FieldSet::Date)?;
+        calendar.ops(ctx)?.date_with_fields(ctx, self, &fields.date)
     }
-}
-
-fn from_obj(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Date> {
-    let year = obj.get::<_, i16>("year").or_throw_range(ctx, "")?;
-    let month = obj.get::<_, i8>("month").or_throw_range(ctx, "")?;
-    let day = obj.get::<_, i8>("day").or_throw_range(ctx, "")?;
-
-    let date = Date::new(year, month, day).or_throw_range(ctx, "")?;
-    Ok(date)
-}
-
-fn into_date(ctx: &Ctx<'_>, date: &Date, obj: &Object<'_>) -> Result<Date> {
-    let mut date = date.with();
-    if let Ok(v) = obj.get::<_, i16>("year") {
-        date = date.year(v);
-    }
-    if let Ok(v) = obj.get::<_, i8>("month") {
-        date = date.month(v);
-    }
-    if let Ok(v) = obj.get::<_, i8>("day") {
-        date = date.day(v);
-    }
-    date.build().or_throw_range(ctx, "")
 }
 
 pub(crate) fn fill_from_iter<'js, I>(obj: &Object<'js>, iter: &mut I, calendar: bool) -> Result<()>
