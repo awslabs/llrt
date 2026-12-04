@@ -2198,7 +2198,7 @@ dependencies = [
  "uzers",
  "whoami",
  "windows-registry",
- "windows-result 0.100.0",
+ "windows-result 0.101.0",
  "windows-version",
 ]
 
