@@ -35,7 +35,7 @@ windows-registry = { version = "0.100", features = [
 windows-result = { version = "0.100", features = [
   "std",
 ], default-features = false }
-windows-version = { version = "0.100", default-features = false }
+windows-version = { version = "0.101", default-features = false }
 
 [dev-dependencies]
 llrt_test = { workspace = true }
