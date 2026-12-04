@@ -1719,8 +1719,8 @@ mod tests {
         all(feature = "tls-graviola", target_arch = "x86_64"),
         feature = "tls-openssl"
     ))]
-    const ENCRYPTED_KEY_ERROR: &str =
-        "Failed to build TLS config. Invalid key: encrypted keys are not supported";
+    const UNSUPPORTED_KEY_ERROR: &str =
+        "Failed to build TLS config. Invalid key: unsupported encryption algorithm";
 
     #[cfg(any(
         feature = "tls-ring",
@@ -1795,7 +1795,10 @@ mod tests {
                         "error:1C80006B:Provider routines::wrong final block length",
                     )
                 } else {
-                    (ENCRYPTED_KEY_ERROR, ENCRYPTED_KEY_ERROR)
+                    (
+                        "error:1E08010C:DECODER routines::unsupported",
+                        UNSUPPORTED_KEY_ERROR,
+                    )
                 };
                 assert_eq!(
                     result[..6],
@@ -1876,12 +1879,13 @@ mod tests {
                 let result =
                     call_test::<Vec<String>, _>(&ctx, &module, (addr, ca, cert, keys)).await;
 
-                let expected = if cfg!(feature = "tls-openssl") {
-                    "Hello, LLRT!".to_string()
+                let hello = "Hello, LLRT!".to_string();
+                let traditional = if cfg!(feature = "tls-openssl") {
+                    hello.clone()
                 } else {
-                    format!("Error: {ENCRYPTED_KEY_ERROR}")
+                    ["Error: ", UNSUPPORTED_KEY_ERROR].concat()
                 };
-                assert_eq!(result, [expected.clone(), expected]);
+                assert_eq!(result, [hello, traditional]);
             })
         })
         .await;
@@ -1961,20 +1965,22 @@ mod tests {
                          Received {received}|ERR_INVALID_ARG_TYPE|||false"
                     )
                 };
-                let (bad_decrypt, too_long) = if cfg!(feature = "tls-openssl") {
-                    (
-                        "Error|error:1C800064:Provider routines::bad decrypt|ERR_OSSL_BAD_DECRYPT|\
-                         Provider routines|bad decrypt|true"
-                            .to_string(),
-                        "Error|error:07880109:common libcrypto routines::interrupted or cancelled|\
-                         ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED|common libcrypto routines|\
-                         interrupted or cancelled|false"
-                            .to_string(),
-                    )
+                let openssl = cfg!(feature = "tls-openssl");
+                let bad_decrypt = [
+                    "Error|error:1C800064:Provider routines::bad decrypt|ERR_OSSL_BAD_DECRYPT|\
+                     Provider routines|bad decrypt|",
+                    if openssl { "true" } else { "false" },
+                ]
+                .concat();
+                let traditional = if openssl {
+                    bad_decrypt.clone()
                 } else {
-                    let error = format!("Error|{ENCRYPTED_KEY_ERROR}||||false");
-                    (error.clone(), error)
+                    ["Error|", UNSUPPORTED_KEY_ERROR, "||||false"].concat()
                 };
+                let too_long = "Error|error:07880109:common libcrypto routines::interrupted or cancelled|\
+                                ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED|common libcrypto routines|\
+                                interrupted or cancelled|false"
+                    .to_string();
                 assert_eq!(
                     result,
                     [
@@ -1990,8 +1996,8 @@ mod tests {
                         "no error".to_string(),
                         "no error".to_string(),
                         bad_decrypt.clone(),
-                        bad_decrypt.clone(),
                         bad_decrypt,
+                        traditional,
                         too_long,
                     ]
                 );

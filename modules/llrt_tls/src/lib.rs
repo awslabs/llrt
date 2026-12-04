@@ -29,6 +29,9 @@ pub use rustls_config::*;
 #[cfg(any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola"))]
 mod no_verification;
 
+#[cfg(any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola"))]
+mod rustls_key;
+
 #[cfg(feature = "tls-openssl")]
 mod openssl_config;
 
@@ -71,8 +74,6 @@ impl Default for BuildClientConfigOptions {
 mod client_auth {
     use std::fmt;
 
-    #[cfg(any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola"))]
-    pub const ENCRYPTED_KEY: &str = "Invalid key: encrypted keys are not supported";
     pub const KEY_MISMATCH: &str = "Invalid key: does not match cert";
 
     #[derive(Debug)]
