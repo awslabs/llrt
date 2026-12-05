@@ -5,7 +5,7 @@ use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Result};
 
 use super::{
-    CalendarDateFields, CalendarOps, DateFields, DAY_OUT_OF_RANGE, INVALID_ISO_DATE, MISSING_DAY,
+    CalendarDateFields, CalendarOps, DateFields, DAY_OUT_OF_RANGE, INVALID_DATE, MISSING_DAY,
     MISSING_MONTH_OR_MONTH_CODE, MISSING_YEAR, MONTH_OUT_OF_RANGE, YEAR_OUT_OF_RANGE,
 };
 
@@ -24,7 +24,7 @@ impl CalendarOps for Iso8601Calendar {
             i8::try_from(month).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?,
             i8::try_from(day).or_throw_range(ctx, DAY_OUT_OF_RANGE)?,
         )
-        .or_throw_range(ctx, INVALID_ISO_DATE)
+        .or_throw_range(ctx, INVALID_DATE)
     }
 
     fn date_with_fields(&self, ctx: &Ctx<'_>, date: &Date, fields: &DateFields) -> Result<Date> {
@@ -41,12 +41,12 @@ impl CalendarOps for Iso8601Calendar {
         builder.build().or_throw_range(ctx, "")
     }
 
-    fn fields(&self, date: &Date) -> CalendarDateFields {
+    fn fields(&self, _ctx: &Ctx<'_>, date: &Date) -> Result<CalendarDateFields> {
         let week_date = date.iso_week_date();
-        CalendarDateFields {
+        Ok(CalendarDateFields {
             era: None,
             era_year: None,
-            year: date.year(),
+            year: i32::from(date.year()),
             month: date.month(),
             day: date.day(),
             day_of_week: date.weekday().to_monday_one_offset(),
@@ -58,7 +58,7 @@ impl CalendarOps for Iso8601Calendar {
             week_of_year: Some(week_date.week()),
             year_of_week: Some(week_date.year()),
             in_leap_year: date.in_leap_year(),
-        }
+        })
     }
 
     fn month_code(&self, date: &Date) -> String {
@@ -76,9 +76,5 @@ impl CalendarOps for Iso8601Calendar {
 
     fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date> {
         date.checked_sub(span).or_throw_range(ctx, "")
-    }
-
-    fn date_until(&self, one: &Date, two: &Date) -> Span {
-        *two - *one
     }
 }
