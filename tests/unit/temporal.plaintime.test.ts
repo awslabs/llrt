@@ -33,6 +33,17 @@ describe("Temporal.PlainTime", () => {
       expect(later.hour).toBe(13);
     });
 
+    it("add() and subtract() wrap around midnight and ignore date units", () => {
+      expect(
+        Temporal.PlainTime.from("23:00").add({ hours: 2 }).toString()
+      ).toBe("01:00:00");
+      expect(
+        Temporal.PlainTime.from("01:00")
+          .subtract({ days: 1, hours: 2 })
+          .toString()
+      ).toBe("23:00:00");
+    });
+
     it("compare() method works for two PlainTime objects", () => {
       expect(Temporal.PlainTime.compare(pt1, pt2)).toBe(-1);
       expect(Temporal.PlainTime.compare(pt2, pt1)).toBe(1);
