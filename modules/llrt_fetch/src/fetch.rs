@@ -1975,7 +1975,8 @@ mod tests {
                 let traditional = if openssl {
                     bad_decrypt.clone()
                 } else {
-                    ["Error|", UNSUPPORTED_KEY_ERROR, "||||false"].concat()
+                    // No code, library or reason
+                    ["Error", UNSUPPORTED_KEY_ERROR, "", "", "", "false"].join("|")
                 };
                 let too_long = "Error|error:07880109:common libcrypto routines::interrupted or cancelled|\
                                 ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED|common libcrypto routines|\
