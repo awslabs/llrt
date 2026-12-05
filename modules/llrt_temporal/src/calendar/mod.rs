@@ -2,17 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 mod fields;
 mod gregorian;
+#[cfg(feature = "extended-icu")]
+mod icu;
 mod iso8601;
 
 use std::{borrow::Cow, error::Error, fmt, str::FromStr};
 
 use jiff::{civil::Date, Span};
-use rquickjs::{Ctx, Exception, FromJs, Object, Result, Value};
+use rquickjs::{Ctx, FromJs, Object, Result, Value};
 
 use crate::utils::parse_temporal_calendar;
 
 pub(crate) use fields::{DateFields, FieldSet, PreparedFields};
 use gregorian::GregorianCalendar;
+#[cfg(feature = "extended-icu")]
+use icu::{IcuCalendar, IcuCalendarKind};
 use iso8601::Iso8601Calendar;
 
 const MISSING_YEAR: &str = "Missing year";
@@ -31,15 +35,14 @@ const MILLISECOND_OUT_OF_RANGE: &str = "millisecond out of range";
 const MICROSECOND_OUT_OF_RANGE: &str = "microsecond out of range";
 const NANOSECOND_OUT_OF_RANGE: &str = "nanosecond out of range";
 
-const INVALID_GREGORIAN_DATE: &str = "Invalid Gregorian date";
-const INVALID_ISO_DATE: &str = "Invalid ISO date";
+const INVALID_DATE: &str = "Invalid date";
 const INVALID_TIME: &str = "Invalid time";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CalendarDateFields {
-    pub(crate) era: Option<&'static str>,
+    pub(crate) era: Option<String>,
     pub(crate) era_year: Option<i32>,
-    pub(crate) year: i16,
+    pub(crate) year: i32,
     pub(crate) month: i8,
     pub(crate) day: i8,
     pub(crate) day_of_week: i8,
@@ -59,11 +62,13 @@ pub(crate) trait CalendarOps {
     }
     fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields) -> Result<Date>;
     fn date_with_fields(&self, ctx: &Ctx<'_>, date: &Date, fields: &DateFields) -> Result<Date>;
-    fn fields(&self, date: &Date) -> CalendarDateFields;
+    fn fields(&self, ctx: &Ctx<'_>, date: &Date) -> Result<CalendarDateFields>;
     fn month_code(&self, date: &Date) -> String;
     fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date>;
     fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date>;
-    fn date_until(&self, one: &Date, two: &Date) -> Span;
+    fn date_until(&self, one: &Date, two: &Date) -> Span {
+        *two - *one
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +79,7 @@ impl fmt::Display for CalendarError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownCalendar(id) => {
-                write!(f, "Unknown calendar: {id}")
+                write!(f, "Calendar {id} is not supported")
             },
         }
     }
@@ -82,44 +87,51 @@ impl fmt::Display for CalendarError {
 impl Error for CalendarError {}
 
 macro_rules! define_calendar_kinds {
-    ($( $kind:ident $(($calendar:ident))? => $id:literal, )+) => {
+    ($( $(#[$meta:meta])* $kind:ident($calendar:ident => $constructor:expr) => $id:literal, )+) => {
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub(crate) enum Calendar {
-            $( $kind $(($calendar))?, )+
+            $( $(#[$meta])* $kind($calendar), )+
         }
         impl Calendar {
             fn from_id(id: &str) -> Option<Self> {
                 match id {
-                    $( $id => Some(Self::$kind $(($calendar))?), )+
+                    $( $(#[$meta])* $id => Some(Self::$kind($constructor)), )+
                     _ => None,
                 }
             }
             pub(crate) const fn id(&self) -> &'static str {
                 match self {
-                    $( Self::$kind $(($calendar))? => $id, )+
+                    $( $(#[$meta])* Self::$kind(..) => $id, )+
                 }
             }
         }
     };
 }
 
+#[cfg(not(feature = "extended-icu"))]
 define_calendar_kinds! {
-    Iso8601(Iso8601Calendar) => "iso8601",
-    Buddhist => "buddhist",
-    Chinese => "chinese",
-    Coptic => "coptic",
-    Dangi => "dangi",
-    Ethiopian => "ethiopic",
-    EthiopianAmeteAlem => "ethioaa",
-    Gregorian(GregorianCalendar) => "gregory",
-    Hebrew => "hebrew",
-    Indian => "indian",
-    IslamicCivil => "islamic-civil",
-    IslamicTabular => "islamic-tbla",
-    IslamicUmalqura => "islamic-umalqura",
-    Japanese => "japanese",
-    Persian => "persian",
-    Roc => "roc",
+    Iso8601(Iso8601Calendar => Iso8601Calendar) => "iso8601",
+    Gregorian(GregorianCalendar => GregorianCalendar) => "gregory",
+}
+
+#[cfg(feature = "extended-icu")]
+define_calendar_kinds! {
+    Iso8601(Iso8601Calendar => Iso8601Calendar) => "iso8601",
+    Gregorian(GregorianCalendar => GregorianCalendar) => "gregory",
+    Buddhist(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Buddhist)) => "buddhist",
+    Chinese(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Chinese)) => "chinese",
+    Coptic(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Coptic)) => "coptic",
+    Dangi(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Dangi)) => "dangi",
+    Ethiopian(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Ethiopian)) => "ethiopic",
+    EthiopianAmeteAlem(IcuCalendar => IcuCalendar::new(IcuCalendarKind::EthiopianAmeteAlem)) => "ethioaa",
+    Hebrew(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Hebrew)) => "hebrew",
+    Indian(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Indian)) => "indian",
+    IslamicCivil(IcuCalendar => IcuCalendar::new(IcuCalendarKind::HijriTabularTypeIIFriday)) => "islamic-civil",
+    IslamicTabular(IcuCalendar => IcuCalendar::new(IcuCalendarKind::HijriTabularTypeIIThursday)) => "islamic-tbla",
+    IslamicUmalqura(IcuCalendar => IcuCalendar::new(IcuCalendarKind::HijriUmmAlQura)) => "islamic-umalqura",
+    Japanese(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Japanese)) => "japanese",
+    Persian(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Persian)) => "persian",
+    Roc(IcuCalendar => IcuCalendar::new(IcuCalendarKind::Roc)) => "roc",
 }
 
 impl FromStr for Calendar {
@@ -130,14 +142,25 @@ impl FromStr for Calendar {
     }
 }
 impl Calendar {
-    pub(crate) fn ops(&self, ctx: &Ctx<'_>) -> Result<&dyn CalendarOps> {
+    pub(crate) fn ops(&self) -> &dyn CalendarOps {
         match self {
-            Self::Iso8601(calendar) => Ok(calendar),
-            Self::Gregorian(calendar) => Ok(calendar),
-            _ => Err(Exception::throw_message(
-                ctx,
-                &["Calendar ", self.id(), " is not implemented"].concat(),
-            )),
+            Self::Iso8601(calendar) => calendar,
+            Self::Gregorian(calendar) => calendar,
+            #[cfg(feature = "extended-icu")]
+            Self::Buddhist(calendar)
+            | Self::Chinese(calendar)
+            | Self::Coptic(calendar)
+            | Self::Dangi(calendar)
+            | Self::Ethiopian(calendar)
+            | Self::EthiopianAmeteAlem(calendar)
+            | Self::Hebrew(calendar)
+            | Self::Indian(calendar)
+            | Self::IslamicCivil(calendar)
+            | Self::IslamicTabular(calendar)
+            | Self::IslamicUmalqura(calendar)
+            | Self::Japanese(calendar)
+            | Self::Persian(calendar)
+            | Self::Roc(calendar) => calendar,
         }
     }
 

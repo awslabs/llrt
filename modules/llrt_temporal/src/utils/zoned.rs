@@ -29,7 +29,7 @@ impl ZonedExt for Zoned {
         obj: &Object<'_>,
         calendar: &Calendar,
     ) -> Result<Self> {
-        let fields = PreparedFields::read(ctx, obj, calendar.ops(ctx)?, FieldSet::Zoned)?;
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Zoned)?;
         from_fields(ctx, &fields, calendar)
     }
 
@@ -42,7 +42,7 @@ impl ZonedExt for Zoned {
         let obj = value
             .as_object()
             .or_throw_type(ctx, "Cannot convert value to object")?;
-        let fields = PreparedFields::read(ctx, obj, calendar.ops(ctx)?, FieldSet::ZonedWith)?;
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::ZonedWith)?;
         let datetime = date_time_with_fields(ctx, &self.datetime(), &fields, calendar)?;
         let date = datetime.date();
         let time = datetime.time();

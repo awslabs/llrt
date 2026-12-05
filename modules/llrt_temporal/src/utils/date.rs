@@ -34,9 +34,8 @@ impl DateExt for Date {
         obj: &Object<'_>,
         calendar: &Calendar,
     ) -> Result<Self> {
-        let ops = calendar.ops(ctx)?;
-        let fields = PreparedFields::read(ctx, obj, ops, FieldSet::Date)?;
-        ops.date_from_fields(ctx, &fields.date)
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Date)?;
+        calendar.ops().date_from_fields(ctx, &fields.date)
     }
 
     fn date_with_calendar(
@@ -48,8 +47,8 @@ impl DateExt for Date {
         let obj = value
             .as_object()
             .or_throw_type(ctx, "Cannot convert value to object")?;
-        let fields = PreparedFields::read(ctx, obj, calendar.ops(ctx)?, FieldSet::Date)?;
-        calendar.ops(ctx)?.date_with_fields(ctx, self, &fields.date)
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Date)?;
+        calendar.ops().date_with_fields(ctx, self, &fields.date)
     }
 }
 

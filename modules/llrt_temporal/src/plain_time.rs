@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::{cmp::Ordering, str::FromStr};
 
-use jiff::tz::TimeZone;
-use jiff::{civil::Time, Timestamp};
+use jiff::{civil::Time, tz::TimeZone, Timestamp};
 use llrt_utils::result::ResultExt;
 use rquickjs::{
     atom::PredefinedAtom, class::Trace, prelude::Rest, Class, Ctx, Exception, JsLifetime, Object,
     Result, Value,
 };
 
+use crate::utils::span::SpanExt;
 use crate::utils::time::{fill_from_iter, TimeExt};
 use crate::utils::time_round::TimeRoundOption;
 
@@ -71,8 +71,7 @@ impl PlainTime {
 
     fn add(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
-        let span = duration.into_inner();
-        let time = self.inner.checked_add(span).or_throw_range(&ctx, "")?;
+        let time = self.inner.wrapping_add(duration.into_inner().time_part());
         Ok(Self { inner: time })
     }
 
@@ -94,8 +93,7 @@ impl PlainTime {
 
     fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
-        let span = duration.into_inner();
-        let time = self.inner.checked_sub(span).or_throw_range(&ctx, "")?;
+        let time = self.inner.wrapping_sub(duration.into_inner().time_part());
         Ok(Self { inner: time })
     }
 
