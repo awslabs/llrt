@@ -52,9 +52,7 @@ jobs:
         if: inputs.platform == 'darwin'
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
-        run: |
-          /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-          brew install zig make
+        run: brew install zig make
       - name: Install zig on windows
         if: inputs.platform == 'windows'
         shell: pwsh
