@@ -36,7 +36,7 @@ impl DateTimeExt for DateTime {
         obj: &Object<'_>,
         calendar: &Calendar,
     ) -> Result<Self> {
-        let fields = PreparedFields::read(ctx, obj, calendar.ops(ctx)?, FieldSet::DateTime)?;
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::DateTime)?;
         date_time_from_fields(ctx, &fields, calendar)
     }
 
@@ -49,7 +49,7 @@ impl DateTimeExt for DateTime {
         let obj = value
             .as_object()
             .or_throw_type(ctx, "Cannot convert value to object")?;
-        let fields = PreparedFields::read(ctx, obj, calendar.ops(ctx)?, FieldSet::DateTime)?;
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::DateTime)?;
         date_time_with_fields(ctx, self, &fields, calendar)
     }
 }
@@ -61,7 +61,7 @@ pub(super) fn date_time_with_fields(
     calendar: &Calendar,
 ) -> Result<DateTime> {
     let date = calendar
-        .ops(ctx)?
+        .ops()
         .date_with_fields(ctx, &original.date(), &fields.date)?;
     let time = fields.time.resolve(ctx, original.time())?;
     Ok(DateTime::from_parts(date, time))
@@ -72,7 +72,7 @@ pub(super) fn date_time_from_fields(
     fields: &PreparedFields,
     calendar: &Calendar,
 ) -> Result<DateTime> {
-    let date = calendar.ops(ctx)?.date_from_fields(ctx, &fields.date)?;
+    let date = calendar.ops().date_from_fields(ctx, &fields.date)?;
     let time = fields.time.resolve(ctx, Time::MIN)?;
     Ok(DateTime::from_parts(date, time))
 }

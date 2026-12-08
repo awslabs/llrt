@@ -6,7 +6,7 @@ use rquickjs::{Ctx, Exception, Result};
 
 use super::{
     CalendarDateFields, CalendarOps, DateFields, Iso8601Calendar, DAY_OUT_OF_RANGE,
-    ERA_YEAR_OUT_OF_RANGE, INVALID_GREGORIAN_DATE, MISSING_DAY, MISSING_MONTH_OR_MONTH_CODE,
+    ERA_YEAR_OUT_OF_RANGE, INVALID_DATE, MISSING_DAY, MISSING_MONTH_OR_MONTH_CODE,
     MISSING_YEAR_OR_ERA_AND_ERA_YEAR, MONTH_OUT_OF_RANGE, YEAR_OUT_OF_RANGE,
 };
 
@@ -58,8 +58,8 @@ impl DateFields {
                 .month(month)
                 .day(day)
                 .build()
-                .or_throw_range(ctx, INVALID_GREGORIAN_DATE),
-            None => Date::new(year, month, day).or_throw_range(ctx, INVALID_GREGORIAN_DATE),
+                .or_throw_range(ctx, INVALID_DATE),
+            None => Date::new(year, month, day).or_throw_range(ctx, INVALID_DATE),
         }
     }
 }
@@ -77,19 +77,19 @@ impl CalendarOps for GregorianCalendar {
         fields.resolve_gregorian(ctx, Some(date))
     }
 
-    fn fields(&self, date: &Date) -> CalendarDateFields {
-        let mut fields = Iso8601Calendar.fields(date);
+    fn fields(&self, ctx: &Ctx<'_>, date: &Date) -> Result<CalendarDateFields> {
+        let mut fields = Iso8601Calendar.fields(ctx, date)?;
         let year = i32::from(date.year());
         let (era, era_year) = if year > 0 {
             ("ce", year)
         } else {
             ("bce", 1 - year)
         };
-        fields.era = Some(era);
+        fields.era = Some(era.to_owned());
         fields.era_year = Some(era_year);
         fields.week_of_year = None;
         fields.year_of_week = None;
-        fields
+        Ok(fields)
     }
 
     fn month_code(&self, date: &Date) -> String {
@@ -102,9 +102,5 @@ impl CalendarOps for GregorianCalendar {
 
     fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date> {
         Iso8601Calendar.date_subtract(ctx, date, span)
-    }
-
-    fn date_until(&self, one: &Date, two: &Date) -> Span {
-        Iso8601Calendar.date_until(one, two)
     }
 }

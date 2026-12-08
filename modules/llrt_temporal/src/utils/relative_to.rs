@@ -41,13 +41,12 @@ impl RelativeTo {
             }
 
             let calendar = Calendar::from_object(ctx, obj)?;
-            let ops = calendar.ops(ctx)?;
-            let fields = PreparedFields::read(ctx, obj, ops, FieldSet::Zoned)?;
+            let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Zoned)?;
             if fields.time_zone.is_some() {
                 let zoned = from_fields(ctx, &fields, &calendar)?;
                 return Ok(Some(Self::Zoned(zoned)));
             }
-            let date = ops.date_from_fields(ctx, &fields.date)?;
+            let date = calendar.ops().date_from_fields(ctx, &fields.date)?;
             return Ok(Some(Self::Civil(date.into())));
         }
 

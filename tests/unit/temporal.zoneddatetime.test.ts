@@ -662,10 +662,25 @@ describe("Instance properties", () => {
     expect(descriptor?.get).toBeTypeOf("function");
     expect(descriptor?.set).toBeUndefined();
     expect(() => descriptor?.get?.call({})).toThrow(TypeError);
-    const unsupported = new Temporal.ZonedDateTime(0n, "UTC", "buddhist");
-    expect(() => unsupported.monthCode).toThrow(
-      "Calendar buddhist is not implemented"
-    );
+    for (const calendar of [
+      "buddhist",
+      "chinese",
+      "coptic",
+      "dangi",
+      "ethiopic",
+      "ethioaa",
+      "hebrew",
+      "indian",
+      "islamic-civil",
+      "islamic-tbla",
+      "islamic-umalqura",
+      "japanese",
+      "persian",
+      "roc",
+    ]) {
+      const value = new Temporal.ZonedDateTime(0n, "UTC", calendar);
+      expect(value.monthCode).toMatch(/^M\d{2}L?$/);
+    }
   });
 
   it("reports ISO week fields across year and time-zone boundaries", () => {
@@ -693,7 +708,7 @@ describe("Instance properties", () => {
     );
   });
 
-  it("reports Gregorian calendar fields and rejects unimplemented calendars", () => {
+  it("reports Gregorian and ICU calendar fields", () => {
     const gregory = Temporal.ZonedDateTime.from(
       "2021-01-01T12:00[UTC][u-ca=gregory]"
     );
@@ -703,25 +718,16 @@ describe("Instance properties", () => {
     expect(gregory.weekOfYear).toBeUndefined();
     expect(gregory.yearOfWeek).toBeUndefined();
 
-    const unsupported = new Temporal.ZonedDateTime(0n, "UTC", "buddhist");
-    for (const property of [
-      "dayOfWeek",
-      "daysInWeek",
-      "monthsInYear",
-      "weekOfYear",
-      "yearOfWeek",
-    ]) {
-      const descriptor = Object.getOwnPropertyDescriptor(
-        Temporal.ZonedDateTime.prototype,
-        property
-      );
-      expect(descriptor?.get).toBeTypeOf("function");
-      expect(descriptor?.set).toBeUndefined();
-      expect(() => descriptor?.get?.call({})).toThrow(TypeError);
-      expect(() => unsupported[property]).toThrow(
-        "Calendar buddhist is not implemented"
-      );
-    }
+    const buddhist = new Temporal.ZonedDateTime(0n, "UTC", "buddhist");
+    expect([buddhist.year, buddhist.era, buddhist.eraYear]).toEqual([
+      2513,
+      "be",
+      2513,
+    ]);
+    expect(buddhist.daysInWeek).toBe(7);
+    expect(buddhist.monthsInYear).toBe(12);
+    expect(buddhist.weekOfYear).toBeUndefined();
+    expect(buddhist.yearOfWeek).toBeUndefined();
   });
 
   it("has correct toStringTag", () => {

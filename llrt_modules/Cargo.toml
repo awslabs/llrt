@@ -14,6 +14,7 @@ no-sdk = ["llrt_process?/no-sdk"]
 
 pqc = ["llrt_crypto?/pqc"]
 intl402 = ["intl", "temporal"]
+extended-icu = ["temporal", "llrt_temporal?/extended-icu"]
 
 # TLS crypto backend features
 tls-ring = ["llrt_http?/tls-ring", "llrt_tls?/tls-ring", "llrt_fetch?/tls-ring"]
