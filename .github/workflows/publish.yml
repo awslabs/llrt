@@ -9,6 +9,9 @@ on:
       CRATES_IO_TOKEN:
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest
