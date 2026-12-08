@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Setup Rust
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
@@ -40,6 +42,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Checkout WPT submodule
         run: git submodule update --init --checkout --depth 1 --force wpt
       - name: Setup Node.js
@@ -78,6 +82,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Checkout submodules
         run: git submodule update --init --checkout zstd
       - name: Setup Node.js
@@ -136,6 +142,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Download sizes
         uses: actions/download-artifact@v8
         with:

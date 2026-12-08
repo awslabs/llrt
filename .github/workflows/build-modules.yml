@@ -29,6 +29,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Setup Rust
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
