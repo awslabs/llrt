@@ -4,41 +4,37 @@ use jiff::{civil::Date, Span};
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Result};
 
+use crate::utils::Overflow;
+
 use super::{
-    CalendarDateFields, CalendarOps, DateFields, DAY_OUT_OF_RANGE, INVALID_DATE, MISSING_DAY,
-    MISSING_MONTH_OR_MONTH_CODE, MISSING_YEAR, MONTH_OUT_OF_RANGE, YEAR_OUT_OF_RANGE,
+    iso_date_from_fields, CalendarDateFields, CalendarOps, DateFields, MISSING_DAY,
+    MISSING_MONTH_OR_MONTH_CODE, MISSING_YEAR,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Iso8601Calendar;
 
 impl CalendarOps for Iso8601Calendar {
-    fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields) -> Result<Date> {
+    fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields, opt: Overflow) -> Result<Date> {
         let year = fields.year.or_throw_type(ctx, MISSING_YEAR)?;
         let month = fields
             .iso_month(ctx)?
             .or_throw_type(ctx, MISSING_MONTH_OR_MONTH_CODE)?;
         let day = fields.day.or_throw_type(ctx, MISSING_DAY)?;
-        Date::new(
-            i16::try_from(year).or_throw_range(ctx, YEAR_OUT_OF_RANGE)?,
-            i8::try_from(month).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?,
-            i8::try_from(day).or_throw_range(ctx, DAY_OUT_OF_RANGE)?,
-        )
-        .or_throw_range(ctx, INVALID_DATE)
+        iso_date_from_fields(ctx, year, month, day, opt)
     }
 
-    fn date_with_fields(&self, ctx: &Ctx<'_>, date: &Date, fields: &DateFields) -> Result<Date> {
-        let mut builder = date.with();
-        if let Some(v) = fields.year {
-            builder = builder.year(i16::try_from(v).or_throw_range(ctx, YEAR_OUT_OF_RANGE)?);
-        }
-        if let Some(v) = fields.iso_month(ctx)? {
-            builder = builder.month(i8::try_from(v).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?);
-        }
-        if let Some(v) = fields.day {
-            builder = builder.day(i8::try_from(v).or_throw_range(ctx, DAY_OUT_OF_RANGE)?);
-        }
-        builder.build().or_throw_range(ctx, "")
+    fn date_with_fields(
+        &self,
+        ctx: &Ctx<'_>,
+        date: &Date,
+        fields: &DateFields,
+        opt: Overflow,
+    ) -> Result<Date> {
+        let year = fields.year.unwrap_or(i32::from(date.year()));
+        let month = fields.iso_month(ctx)?.unwrap_or(i32::from(date.month()));
+        let day = fields.day.unwrap_or(i32::from(date.day()));
+        iso_date_from_fields(ctx, year, month, day, opt)
     }
 
     fn fields(&self, _ctx: &Ctx<'_>, date: &Date) -> Result<CalendarDateFields> {
@@ -70,11 +66,23 @@ impl CalendarOps for Iso8601Calendar {
         code
     }
 
-    fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date> {
+    fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date> {
+        if opt == Overflow::Reject {
+            let year_month = Span::new()
+                .years(span.get_years())
+                .months(span.get_months());
+            let result = date.checked_add(year_month).or_throw_range(ctx, "")?;
+            if result.day() != date.day() {
+                return Err(rquickjs::Exception::throw_range(
+                    ctx,
+                    "Invalid day for month",
+                ));
+            }
+        }
         date.checked_add(span).or_throw_range(ctx, "")
     }
 
-    fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date> {
-        date.checked_sub(span).or_throw_range(ctx, "")
+    fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date> {
+        self.date_add(ctx, date, span.negate(), opt)
     }
 }

@@ -4,17 +4,19 @@ use jiff::{civil::Date, Span};
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Exception, Result};
 
+use crate::utils::Overflow;
+
 use super::{
-    CalendarDateFields, CalendarOps, DateFields, Iso8601Calendar, DAY_OUT_OF_RANGE,
-    ERA_YEAR_OUT_OF_RANGE, INVALID_DATE, MISSING_DAY, MISSING_MONTH_OR_MONTH_CODE,
-    MISSING_YEAR_OR_ERA_AND_ERA_YEAR, MONTH_OUT_OF_RANGE, YEAR_OUT_OF_RANGE,
+    iso_date_from_fields, CalendarDateFields, CalendarOps, DateFields, Iso8601Calendar,
+    ERA_YEAR_OUT_OF_RANGE, MISSING_DAY, MISSING_MONTH_OR_MONTH_CODE,
+    MISSING_YEAR_OR_ERA_AND_ERA_YEAR,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GregorianCalendar;
 
 impl DateFields {
-    fn resolve_gregorian(&self, ctx: &Ctx<'_>, original: Option<&Date>) -> Result<Date> {
+    fn resolve_gregorian(&self, ctx: &Ctx<'_>, org: Option<&Date>, opt: Overflow) -> Result<Date> {
         let era_year = match (self.era.as_deref(), self.era_year) {
             (Some(era), Some(year)) => Some(match era {
                 "ce" | "ad" => year,
@@ -37,30 +39,18 @@ impl DateFields {
         let year = self
             .year
             .or(era_year)
-            .or_else(|| original.map(|date| i32::from(date.year())))
+            .or_else(|| org.map(|date| i32::from(date.year())))
             .or_throw_type(ctx, MISSING_YEAR_OR_ERA_AND_ERA_YEAR)?;
         let month = self
             .iso_month(ctx)?
-            .or_else(|| original.map(|date| i32::from(date.month())))
+            .or_else(|| org.map(|date| i32::from(date.month())))
             .or_throw_type(ctx, MISSING_MONTH_OR_MONTH_CODE)?;
         let day = self
             .day
-            .or_else(|| original.map(|date| i32::from(date.day())))
+            .or_else(|| org.map(|date| i32::from(date.day())))
             .or_throw_type(ctx, MISSING_DAY)?;
 
-        let year = i16::try_from(year).or_throw_range(ctx, YEAR_OUT_OF_RANGE)?;
-        let month = i8::try_from(month).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?;
-        let day = i8::try_from(day).or_throw_range(ctx, DAY_OUT_OF_RANGE)?;
-        match original {
-            Some(date) => date
-                .with()
-                .year(year)
-                .month(month)
-                .day(day)
-                .build()
-                .or_throw_range(ctx, INVALID_DATE),
-            None => Date::new(year, month, day).or_throw_range(ctx, INVALID_DATE),
-        }
+        iso_date_from_fields(ctx, year, month, day, opt)
     }
 }
 
@@ -69,12 +59,18 @@ impl CalendarOps for GregorianCalendar {
         true
     }
 
-    fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields) -> Result<Date> {
-        fields.resolve_gregorian(ctx, None)
+    fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields, opt: Overflow) -> Result<Date> {
+        fields.resolve_gregorian(ctx, None, opt)
     }
 
-    fn date_with_fields(&self, ctx: &Ctx<'_>, date: &Date, fields: &DateFields) -> Result<Date> {
-        fields.resolve_gregorian(ctx, Some(date))
+    fn date_with_fields(
+        &self,
+        ctx: &Ctx<'_>,
+        date: &Date,
+        fields: &DateFields,
+        opt: Overflow,
+    ) -> Result<Date> {
+        fields.resolve_gregorian(ctx, Some(date), opt)
     }
 
     fn fields(&self, ctx: &Ctx<'_>, date: &Date) -> Result<CalendarDateFields> {
@@ -96,11 +92,11 @@ impl CalendarOps for GregorianCalendar {
         Iso8601Calendar.month_code(date)
     }
 
-    fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date> {
-        Iso8601Calendar.date_add(ctx, date, span)
+    fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date> {
+        Iso8601Calendar.date_add(ctx, date, span, opt)
     }
 
-    fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date> {
-        Iso8601Calendar.date_subtract(ctx, date, span)
+    fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date> {
+        Iso8601Calendar.date_subtract(ctx, date, span, opt)
     }
 }

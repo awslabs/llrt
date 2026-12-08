@@ -8,18 +8,21 @@ use crate::calendar::{Calendar, FieldSet, PreparedFields};
 
 use super::date_time::{date_time_from_fields, date_time_with_fields};
 use super::time_zone::{parse_temporal_offset, parse_temporal_time_zone};
+use super::{get_overflow, Overflow, CONVERT_ERROR};
 
 pub(crate) trait ZonedExt {
     fn from_object_with_calendar(
         ctx: &Ctx<'_>,
         obj: &Object<'_>,
         calendar: &Calendar,
+        options: Option<&Value<'_>>,
     ) -> Result<Zoned>;
     fn zoned_with_calendar(
         &self,
         ctx: &Ctx<'_>,
         value: &Value<'_>,
         calendar: &Calendar,
+        options: Option<&Value<'_>>,
     ) -> Result<Zoned>;
 }
 
@@ -28,9 +31,11 @@ impl ZonedExt for Zoned {
         ctx: &Ctx<'_>,
         obj: &Object<'_>,
         calendar: &Calendar,
+        options: Option<&Value<'_>>,
     ) -> Result<Self> {
-        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Zoned)?;
-        from_fields(ctx, &fields, calendar)
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Zoned, false)?;
+        let overflow = get_overflow(ctx, options)?;
+        from_fields(ctx, &fields, calendar, overflow)
     }
 
     fn zoned_with_calendar(
@@ -38,12 +43,12 @@ impl ZonedExt for Zoned {
         ctx: &Ctx<'_>,
         value: &Value<'_>,
         calendar: &Calendar,
+        options: Option<&Value<'_>>,
     ) -> Result<Self> {
-        let obj = value
-            .as_object()
-            .or_throw_type(ctx, "Cannot convert value to object")?;
-        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::ZonedWith)?;
-        let datetime = date_time_with_fields(ctx, &self.datetime(), &fields, calendar)?;
+        let obj = value.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::ZonedWith, true)?;
+        let overflow = get_overflow(ctx, options)?;
+        let datetime = date_time_with_fields(ctx, &self.datetime(), &fields, calendar, overflow)?;
         let date = datetime.date();
         let time = datetime.time();
         let mut builder = self
@@ -70,8 +75,9 @@ pub(super) fn from_fields(
     ctx: &Ctx<'_>,
     fields: &PreparedFields,
     calendar: &Calendar,
+    overflow: Overflow,
 ) -> Result<Zoned> {
-    let dt = date_time_from_fields(ctx, fields, calendar)?;
+    let dt = date_time_from_fields(ctx, fields, calendar, overflow)?;
     let tz = parse_temporal_time_zone(ctx, fields.time_zone.as_ref())?;
     if let Some(offset) = fields.offset.as_ref() {
         let offset = parse_temporal_offset(offset, true)

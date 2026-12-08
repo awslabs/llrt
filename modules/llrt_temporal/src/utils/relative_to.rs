@@ -12,6 +12,7 @@ use crate::plain_date_time::PlainDateTime;
 use crate::zoned_date_time::ZonedDateTime;
 
 use super::zoned::from_fields;
+use super::Overflow;
 
 pub(crate) enum RelativeTo {
     Civil(DateTime),
@@ -41,12 +42,14 @@ impl RelativeTo {
             }
 
             let calendar = Calendar::from_object(ctx, obj)?;
-            let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Zoned)?;
+            let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Zoned, false)?;
             if fields.time_zone.is_some() {
-                let zoned = from_fields(ctx, &fields, &calendar)?;
+                let zoned = from_fields(ctx, &fields, &calendar, Overflow::Reject)?;
                 return Ok(Some(Self::Zoned(zoned)));
             }
-            let date = calendar.ops().date_from_fields(ctx, &fields.date)?;
+            let date = calendar
+                .ops()
+                .date_from_fields(ctx, &fields.date, Overflow::Reject)?;
             return Ok(Some(Self::Civil(date.into())));
         }
 

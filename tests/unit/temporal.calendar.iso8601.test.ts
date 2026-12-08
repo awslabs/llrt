@@ -99,7 +99,9 @@ describe("ISO calendar", () => {
       const updated = value.with({ monthCode: "M03" });
       expect([updated.year, updated.month, updated.day]).toEqual([2024, 3, 29]);
       expect(updated.calendarId).toBe(calendar);
-      expect(() => value.with({ year: 2023 })).toThrow(RangeError);
+      expect(() => value.with({ year: 2023 }, { overflow: "reject" })).toThrow(
+        RangeError
+      );
       expect(() => value.with({ month: 3, monthCode: "M04" })).toThrow(
         RangeError
       );
@@ -109,12 +111,10 @@ describe("ISO calendar", () => {
       Temporal.PlainDate.from({ calendar, month: 2, day: 29 })
     ).toThrow(TypeError);
     expect(() =>
-      Temporal.PlainDate.from({
-        calendar,
-        year: 2023,
-        monthCode: "M02",
-        day: 29,
-      })
+      Temporal.PlainDate.from(
+        { calendar, year: 2023, monthCode: "M02", day: 29 },
+        { overflow: "reject" }
+      )
     ).toThrow(RangeError);
   });
 

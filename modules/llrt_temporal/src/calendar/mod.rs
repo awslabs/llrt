@@ -9,11 +9,12 @@ mod iso8601;
 use std::{borrow::Cow, error::Error, fmt, str::FromStr};
 
 use jiff::{civil::Date, Span};
+use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, FromJs, Object, Result, Value};
 
-use crate::utils::parse_temporal_calendar;
+use crate::utils::{parse_temporal_calendar, Overflow};
 
-pub(crate) use fields::{DateFields, FieldSet, PreparedFields};
+pub(crate) use fields::{DateFields, FieldSet, PreparedFields, TimeFields};
 use gregorian::GregorianCalendar;
 #[cfg(feature = "extended-icu")]
 use icu::{IcuCalendar, IcuCalendarKind};
@@ -60,12 +61,18 @@ pub(crate) trait CalendarOps {
     fn has_era(&self) -> bool {
         false
     }
-    fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields) -> Result<Date>;
-    fn date_with_fields(&self, ctx: &Ctx<'_>, date: &Date, fields: &DateFields) -> Result<Date>;
+    fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields, opt: Overflow) -> Result<Date>;
+    fn date_with_fields(
+        &self,
+        ctx: &Ctx<'_>,
+        date: &Date,
+        fields: &DateFields,
+        opt: Overflow,
+    ) -> Result<Date>;
     fn fields(&self, ctx: &Ctx<'_>, date: &Date) -> Result<CalendarDateFields>;
     fn month_code(&self, date: &Date) -> String;
-    fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date>;
-    fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date>;
+    fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date>;
+    fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date>;
     fn date_until(&self, one: &Date, two: &Date) -> Span {
         *two - *one
     }
@@ -196,4 +203,28 @@ pub(crate) fn canonicalize_calendar_identifier<'a>(id: &'a str) -> Cow<'a, str> 
         _ if normalized == id => Cow::Borrowed(id),
         _ => Cow::Owned(normalized),
     }
+}
+
+fn iso_date_from_fields(
+    ctx: &Ctx<'_>,
+    year: i32,
+    month: i32,
+    day: i32,
+    opt: Overflow,
+) -> Result<Date> {
+    let year = i16::try_from(year).or_throw_range(ctx, YEAR_OUT_OF_RANGE)?;
+    let month = if opt == Overflow::Constrain {
+        month.clamp(1, 12)
+    } else {
+        month
+    };
+    let month = i8::try_from(month).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?;
+    let first = Date::new(year, month, 1).or_throw_range(ctx, INVALID_DATE)?;
+    let day = if opt == Overflow::Constrain {
+        day.clamp(1, i32::from(first.days_in_month()))
+    } else {
+        day
+    };
+    let day = i8::try_from(day).or_throw_range(ctx, DAY_OUT_OF_RANGE)?;
+    Date::new(year, month, day).or_throw_range(ctx, INVALID_DATE)
 }

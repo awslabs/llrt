@@ -8,6 +8,7 @@ use rquickjs::{
 };
 
 use super::relative_to::RelativeTo;
+use super::CONVERT_ERROR;
 
 pub(crate) trait SpanExt {
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Span>;
@@ -40,9 +41,7 @@ impl SpanExt for Span {
     }
 
     fn span_with(self, ctx: &Ctx<'_>, value: &Value<'_>) -> Result<Self> {
-        let obj = value
-            .as_object()
-            .or_throw_type(ctx, "Cannot convert value to object")?;
+        let obj = value.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
 
         into_span(ctx, Some(self), obj, false)
     }

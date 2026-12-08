@@ -5,8 +5,10 @@ use std::{cmp::Ordering, str::FromStr};
 use jiff::{civil::Time, tz::TimeZone, Timestamp};
 use llrt_utils::result::ResultExt;
 use rquickjs::{
-    atom::PredefinedAtom, class::Trace, prelude::Rest, Class, Ctx, Exception, JsLifetime, Object,
-    Result, Value,
+    atom::PredefinedAtom,
+    class::Trace,
+    prelude::{Opt, Rest},
+    Class, Ctx, Exception, JsLifetime, Object, Result, Value,
 };
 
 use crate::utils::span::SpanExt;
@@ -120,8 +122,8 @@ impl PlainTime {
         ))
     }
 
-    fn with(&self, ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
-        let time = self.inner.time_with(&ctx, &info)?;
+    fn with(&self, ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
+        let time = self.inner.time_with(&ctx, &info, options.0.as_ref())?;
         Ok(Self { inner: time })
     }
 

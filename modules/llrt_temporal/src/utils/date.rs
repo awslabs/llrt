@@ -6,18 +6,22 @@ use rquickjs::{Ctx, Object, Result, Value};
 
 use crate::calendar::{Calendar, FieldSet, PreparedFields};
 
+use super::{get_overflow, CONVERT_ERROR};
+
 pub(crate) trait DateExt {
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Date>;
     fn from_object_with_calendar(
         ctx: &Ctx<'_>,
         obj: &Object<'_>,
         calendar: &Calendar,
+        options: Option<&Value<'_>>,
     ) -> Result<Date>;
     fn date_with_calendar(
         &self,
         ctx: &Ctx<'_>,
         value: &Value<'_>,
         calendar: &Calendar,
+        options: Option<&Value<'_>>,
     ) -> Result<Date>;
 }
 
@@ -33,9 +37,11 @@ impl DateExt for Date {
         ctx: &Ctx<'_>,
         obj: &Object<'_>,
         calendar: &Calendar,
+        options: Option<&Value<'_>>,
     ) -> Result<Self> {
-        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Date)?;
-        calendar.ops().date_from_fields(ctx, &fields.date)
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Date, false)?;
+        let overflow = get_overflow(ctx, options)?;
+        calendar.ops().date_from_fields(ctx, &fields.date, overflow)
     }
 
     fn date_with_calendar(
@@ -43,12 +49,14 @@ impl DateExt for Date {
         ctx: &Ctx<'_>,
         value: &Value<'_>,
         calendar: &Calendar,
+        options: Option<&Value<'_>>,
     ) -> Result<Self> {
-        let obj = value
-            .as_object()
-            .or_throw_type(ctx, "Cannot convert value to object")?;
-        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Date)?;
-        calendar.ops().date_with_fields(ctx, self, &fields.date)
+        let obj = value.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
+        let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Date, true)?;
+        let overflow = get_overflow(ctx, options)?;
+        calendar
+            .ops()
+            .date_with_fields(ctx, self, &fields.date, overflow)
     }
 }
 
