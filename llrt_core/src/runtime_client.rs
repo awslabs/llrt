@@ -535,7 +535,9 @@ async fn post_error<'js>(
         .method("POST")
         .uri(url)
         .header(CONTENT_TYPE, "application/json")
-        .header(&HEADER_ERROR_TYPE, error_type)
+        // The error type is a JS class name and may contain non-ASCII, which
+        // `http` rejects in `&str` conversions, so pass the raw bytes.
+        .header(&HEADER_ERROR_TYPE, error_type.as_bytes())
         .body(BoxBody::new(Full::from(bytes::Bytes::from(error_body))))
         .or_throw(ctx)?;
     let res = client.request(req).await.or_throw(ctx)?;
@@ -599,7 +601,8 @@ mod tests {
     use wiremock::{matchers, Mock, MockServer, ResponseTemplate};
 
     use crate::runtime_client::{
-        self, RuntimeConfig, ENV_RUNTIME_PATH, HEADER_INVOKED_FUNCTION_ARN, HEADER_REQUEST_ID,
+        self, post_error, RuntimeConfig, ENV_RUNTIME_PATH, HEADER_ERROR_TYPE,
+        HEADER_INVOKED_FUNCTION_ARN, HEADER_REQUEST_ID, HTTP_CLIENT,
     };
     use crate::vm::Vm;
 
@@ -689,5 +692,65 @@ mod tests {
         run_with_handler(&vm, "../fixtures/cjs-handler.handler", &runtime_api).await;
 
         vm.runtime.idle().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn non_ascii_error_type_header() {
+        let mock_server = MockServer::start().await;
+
+        Mock::given(matchers::method("POST"))
+            .and(matchers::path_regex(r#"invocation/[A-z0-9-]{1,}/error$"#))
+            .respond_with(ResponseTemplate::new(202))
+            .mount(&mock_server)
+            .await;
+
+        let base_url = [
+            "http://localhost:",
+            &mock_server.address().port().to_string(),
+            "/",
+            ENV_RUNTIME_PATH,
+        ]
+        .concat();
+
+        let vm = Vm::new().await.unwrap();
+
+        vm.ctx
+            .async_with(async |ctx| {
+                let client = HTTP_CLIENT.as_ref().unwrap().clone();
+                let error = ctx
+                    .eval::<(), _>(r#"throw new (class ÜnicodeError extends Error {})("kaboom")"#)
+                    .catch(&ctx)
+                    .expect_err("eval should throw");
+
+                post_error(
+                    &ctx,
+                    &client,
+                    &base_url,
+                    "/invocation/abc/error",
+                    &error,
+                    None,
+                )
+                .await
+                .expect("error report should be accepted");
+            })
+            .await
+            .unwrap();
+
+        vm.runtime.idle().await.unwrap();
+
+        let requests = mock_server.received_requests().await.unwrap();
+        let request = requests
+            .iter()
+            .find(|request| request.url.path().ends_with("/error"))
+            .expect("error report should be sent");
+
+        assert_eq!(
+            request
+                .headers
+                .get(&HEADER_ERROR_TYPE)
+                .expect("error type header")
+                .as_bytes(),
+            "ÜnicodeError".as_bytes()
+        );
     }
 }

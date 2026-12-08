@@ -152,11 +152,14 @@ jobs:
           run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name size-baseline --dir baseline
       - name: Report
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ]; then
             python3 scripts/size-diff.py baseline current > size-table.md
             cat size-table.md >> "$GITHUB_STEP_SUMMARY"
-            echo "${{ github.event.pull_request.number }}" > pr.txt
+            echo "$PR_NUMBER" > pr.txt
           fi
       - name: Upload table
         if: github.event_name == 'pull_request'
