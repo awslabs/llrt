@@ -15,6 +15,12 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_WARNINGS: deny
+      RUST_BACKTRACE: short
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -31,9 +37,12 @@ jobs:
           corepack enable
           yarn
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          toolchain: stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup override set stable
+          rustc --version --verbose
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
       - name: Build JS bundle
         run: make js
         env:

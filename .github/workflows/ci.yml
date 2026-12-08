@@ -16,16 +16,24 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_WARNINGS: deny
+      RUST_BACKTRACE: short
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
+        run: |
+          rustup toolchain install stable --component clippy --component rustfmt --profile minimal --no-self-update
+          rustup override set stable
+          rustc --version --verbose
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -39,6 +47,12 @@ jobs:
     needs:
       - check
     runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_WARNINGS: deny
+      RUST_BACKTRACE: short
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -60,15 +74,24 @@ jobs:
           corepack enable
           yarn
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          toolchain: stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup override set stable
+          rustc --version --verbose
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
       - name: Run WPT
         run: make check-wpt
   size:
     needs:
       - check
     runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_WARNINGS: deny
+      RUST_BACKTRACE: short
     strategy:
       fail-fast: false
       matrix:
@@ -101,11 +124,14 @@ jobs:
           corepack enable
           yarn
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          toolchain: nightly-2026-08-26
-          target: ${{ matrix.target }}
-          components: rust-src
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install nightly-2026-08-26 --target "$RUST_TARGET" --component rust-src --profile minimal --allow-downgrade --no-self-update
+          rustup override set nightly-2026-08-26
+          rustc --version --verbose
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
       - name: Install cargo-zigbuild
         uses: taiki-e/install-action@v2
         with:
