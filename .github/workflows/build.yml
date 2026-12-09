@@ -23,13 +23,24 @@ on:
         type: string
         default: ""
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ${{ inputs.os }}
     name: build ${{ inputs.arch }}-${{ inputs.platform }}${{ inputs.crypto && format('-{0}', inputs.crypto) || '' }}
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_WARNINGS: deny
+      RUST_BACKTRACE: short
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Checkout submodules
         run: git submodule update --init --checkout zstd
       - name: Setup Node.js
@@ -47,9 +58,7 @@ jobs:
         if: inputs.platform == 'darwin'
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
-        run: |
-          /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-          brew install zig make
+        run: brew install zig make
       - name: Install zig on windows
         if: inputs.platform == 'windows'
         shell: pwsh
@@ -80,9 +89,16 @@ jobs:
           corepack enable
           yarn
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        shell: bash
+        env:
+          RUST_TOOLCHAIN: ${{ inputs.toolchain }}
+        run: |
+          rustup toolchain install "${RUST_TOOLCHAIN:-stable}" --profile minimal --no-self-update
+          rustup override set "${RUST_TOOLCHAIN:-stable}"
+          rustc --version --verbose
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
         with:
-          toolchain: ${{ inputs.toolchain }}
           cache-bin: false
       - name: Install cargo-zigbuild
         if: inputs.platform == 'linux'

@@ -4,11 +4,16 @@ on:
     tags:
       - "v*.*.*"
 
+permissions:
+  contents: read
+
 jobs:
   verify-version:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Verify tag matches crate version
         run: |
           tag="${GITHUB_REF_NAME#v}"
