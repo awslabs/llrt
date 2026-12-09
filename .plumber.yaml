@@ -1,0 +1,20 @@
+# Plumber's default configuration, only the lines below change it.
+extends: plumber:default
+
+github:
+  controls:
+    # The third-party actions these workflows use, added to Plumber's own list
+    githubActionMustComeFromAuthorizedSources:
+      includePlumberDefaults: true
+      trustedGithubActions:
+        - msys2/setup-msys2
+        - softprops/action-gh-release
+        - Swatinem/rust-cache
+        - taiki-e/install-action
+    # Repository settings that no pull request can change. Delete these
+    # lines once a branch ruleset covers release/* and a tag ruleset covers
+    # all tags (Settings, Rules, Rulesets).
+    branchMustBeProtected:
+      enabled: false
+    tagMustBeProtected:
+      enabled: false
