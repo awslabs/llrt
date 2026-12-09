@@ -26,6 +26,27 @@ describe("Temporal.PlainDate", () => {
       expect(later.day).toBe(2);
     });
 
+    it("respects overflow options in add() and subtract()", () => {
+      for (const calendar of ["iso8601", "gregory", "buddhist"]) {
+        const january = Temporal.PlainDate.from(`2019-01-31[u-ca=${calendar}]`);
+        const march = Temporal.PlainDate.from(`2019-03-31[u-ca=${calendar}]`);
+        expect(january.add({ months: 1 }).day).toBe(28);
+        expect(march.subtract({ months: 1 }).day).toBe(28);
+        expect(() =>
+          january.add({ months: 1 }, { overflow: "reject" })
+        ).toThrow(RangeError);
+        expect(() =>
+          march.subtract({ months: 1 }, { overflow: "reject" })
+        ).toThrow(RangeError);
+        expect(january.add({ months: 2 }, { overflow: "reject" }).day).toBe(31);
+      }
+
+      expect(() => pd1.add({ days: 1 }, { overflow: "invalid" })).toThrow(
+        RangeError
+      );
+      expect(() => pd1.subtract({ days: 1 }, null)).toThrow(TypeError);
+    });
+
     it("compare() method works for two PlainDate objects", () => {
       expect(Temporal.PlainDate.compare(pd1, pd2)).toBe(-1);
       expect(Temporal.PlainDate.compare(pd2, pd1)).toBe(1);

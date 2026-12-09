@@ -1,6 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-use icu_calendar::options::DateFromFieldsOptions;
+use icu_calendar::options::{DateAddOptions, DateFromFieldsOptions, Overflow as IcuOverflow};
 use icu_calendar::types::{DateDuration, DateFields as IcuDateFields};
 pub(crate) use icu_calendar::AnyCalendarKind as IcuCalendarKind;
 use icu_calendar::{AnyCalendar, Date as IcuDate};
@@ -11,6 +11,7 @@ use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Exception, Result};
 
 use crate::utils::span::SpanExt;
+use crate::utils::Overflow;
 
 use super::{
     CalendarDateFields, CalendarOps, DateFields, DAY_OUT_OF_RANGE, INVALID_DATE, MISSING_DAY,
@@ -53,16 +54,37 @@ impl IcuCalendar {
         ctx: &Ctx<'_>,
         fields: &DateFields,
         original: Option<&Date>,
+        opt: Overflow,
     ) -> Result<Date> {
-        let original = original.map(|date| self.to_icu_date(date));
+        let clamp_max = |value: i32| {
+            u8::try_from(if opt == Overflow::Constrain {
+                value.min(i32::from(u8::MAX))
+            } else {
+                value
+            })
+        };
+
         if fields.era.is_some() != fields.era_year.is_some() {
             return Err(Exception::throw_type(
                 ctx,
                 "era and eraYear must be provided together",
             ));
         }
+        if original.is_none() {
+            if fields.year.is_none() && fields.era_year.is_none() {
+                return Err(Exception::throw_type(ctx, MISSING_YEAR_OR_ERA_AND_ERA_YEAR));
+            }
+            if fields.month.is_none() && fields.month_code.is_none() {
+                return Err(Exception::throw_type(ctx, MISSING_MONTH_OR_MONTH_CODE));
+            }
+            if fields.day.is_none() {
+                return Err(Exception::throw_type(ctx, MISSING_DAY));
+            }
+        }
 
+        let original = original.map(|date| self.to_icu_date(date));
         let mut icu_fields = IcuDateFields::default();
+
         if let Some(year) = fields.year {
             icu_fields.extended_year = Some(year);
         } else if fields.era.is_none() {
@@ -72,7 +94,7 @@ impl IcuCalendar {
         icu_fields.era_year = fields.era_year;
 
         icu_fields.ordinal_month = match fields.month {
-            Some(month) => Some(u8::try_from(month).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?),
+            Some(month) => Some(clamp_max(month).or_throw_range(ctx, MONTH_OUT_OF_RANGE)?),
             None => None,
         };
         icu_fields.month_code = fields.month_code.as_deref().map(str::as_bytes);
@@ -81,33 +103,21 @@ impl IcuCalendar {
         }
 
         icu_fields.day = match fields.day {
-            Some(day) => Some(u8::try_from(day).or_throw_range(ctx, DAY_OUT_OF_RANGE)?),
+            Some(day) => Some(clamp_max(day).or_throw_range(ctx, DAY_OUT_OF_RANGE)?),
             None => original.as_ref().map(|date| date.day_of_month().0),
         };
 
-        if icu_fields.extended_year.is_none() && icu_fields.era_year.is_none() {
-            return Err(Exception::throw_type(ctx, MISSING_YEAR_OR_ERA_AND_ERA_YEAR));
-        }
-        if icu_fields.ordinal_month.is_none()
-            && icu_fields.month_code.is_none()
-            && icu_fields.month.is_none()
-        {
-            return Err(Exception::throw_type(ctx, MISSING_MONTH_OR_MONTH_CODE));
-        }
-        if icu_fields.day.is_none() {
-            return Err(Exception::throw_type(ctx, MISSING_DAY));
-        }
-
-        let date = IcuDate::try_from_fields(
-            icu_fields,
-            DateFromFieldsOptions::default(),
-            self.calendar.clone(),
-        )
-        .or_throw_range(ctx, INVALID_DATE)?;
+        let mut options = DateFromFieldsOptions::default();
+        options.overflow = Some(match opt {
+            Overflow::Constrain => IcuOverflow::Constrain,
+            Overflow::Reject => IcuOverflow::Reject,
+        });
+        let date = IcuDate::try_from_fields(icu_fields, options, self.calendar.clone())
+            .or_throw_range(ctx, INVALID_DATE)?;
         Date::convert_try_from(date).or_throw_range(ctx, INVALID_DATE)
     }
 
-    fn date_duration(ctx: &Ctx<'_>, span: Span, subtract: bool) -> Result<DateDuration> {
+    fn date_duration(ctx: &Ctx<'_>, span: Span) -> Result<DateDuration> {
         let years = u32::from(span.get_years().unsigned_abs());
         let months = span.get_months().unsigned_abs();
         let weeks = span.get_weeks().unsigned_abs();
@@ -123,7 +133,7 @@ impl IcuCalendar {
             .or_throw_range(ctx, INVALID_DATE)?;
         Ok(DateDuration {
             is_negative: (years != 0 || months != 0 || weeks != 0 || days != 0)
-                && ((span.signum() < 0) ^ subtract),
+                && span.signum() < 0,
             years,
             months,
             weeks,
@@ -140,12 +150,18 @@ impl CalendarOps for IcuCalendar {
         )
     }
 
-    fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields) -> Result<Date> {
-        self.resolve_fields(ctx, fields, None)
+    fn date_from_fields(&self, ctx: &Ctx<'_>, fields: &DateFields, opt: Overflow) -> Result<Date> {
+        self.resolve_fields(ctx, fields, None, opt)
     }
 
-    fn date_with_fields(&self, ctx: &Ctx<'_>, date: &Date, fields: &DateFields) -> Result<Date> {
-        self.resolve_fields(ctx, fields, Some(date))
+    fn date_with_fields(
+        &self,
+        ctx: &Ctx<'_>,
+        date: &Date,
+        fields: &DateFields,
+        opt: Overflow,
+    ) -> Result<Date> {
+        self.resolve_fields(ctx, fields, Some(date), opt)
     }
 
     fn fields(&self, ctx: &Ctx<'_>, date: &Date) -> Result<CalendarDateFields> {
@@ -187,19 +203,20 @@ impl CalendarOps for IcuCalendar {
             .to_owned()
     }
 
-    fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date> {
+    fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date> {
+        let mut options = DateAddOptions::default();
+        options.overflow = Some(match opt {
+            Overflow::Constrain => IcuOverflow::Constrain,
+            Overflow::Reject => IcuOverflow::Reject,
+        });
         let date = self
             .to_icu_date(date)
-            .try_added_with_options(Self::date_duration(ctx, span, false)?, Default::default())
+            .try_added_with_options(Self::date_duration(ctx, span)?, options)
             .or_throw_range(ctx, INVALID_DATE)?;
         Date::convert_try_from(date).or_throw_range(ctx, INVALID_DATE)
     }
 
-    fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span) -> Result<Date> {
-        let date = self
-            .to_icu_date(date)
-            .try_added_with_options(Self::date_duration(ctx, span, true)?, Default::default())
-            .or_throw_range(ctx, INVALID_DATE)?;
-        Date::convert_try_from(date).or_throw_range(ctx, INVALID_DATE)
+    fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date> {
+        self.date_add(ctx, date, span.negate(), opt)
     }
 }

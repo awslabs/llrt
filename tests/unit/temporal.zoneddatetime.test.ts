@@ -144,6 +144,24 @@ describe("Instance methods", () => {
   const zdt1 = Temporal.ZonedDateTime.from("2020-01-01T12:00:00+00:00[UTC]");
   const zdt2 = Temporal.ZonedDateTime.from("2020-01-02T12:00:00+00:00[UTC]");
 
+  it("respects overflow options in add() and subtract()", () => {
+    const january = Temporal.ZonedDateTime.from("2019-01-31T12:00[UTC]");
+    const march = Temporal.ZonedDateTime.from("2019-03-31T12:00[UTC]");
+    expect(january.add({ months: 1 }).day).toBe(28);
+    expect(march.subtract({ months: 1 }).day).toBe(28);
+    expect(() =>
+      january.add({ months: 1, hours: 24 }, { overflow: "reject" })
+    ).toThrow(RangeError);
+    expect(() => march.subtract({ months: 1 }, { overflow: "reject" })).toThrow(
+      RangeError
+    );
+
+    expect(() => zdt1.add({ hours: 1 }, { overflow: "invalid" })).toThrow(
+      RangeError
+    );
+    expect(() => zdt1.subtract({ hours: 1 }, null)).toThrow(TypeError);
+  });
+
   describe("Temporal.ZonedDateTime.prototype.add()", () => {
     it("Adding a duration", () => {
       const start = Temporal.ZonedDateTime.from(

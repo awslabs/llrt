@@ -4,6 +4,8 @@ use jiff::civil::Time;
 use llrt_utils::result::ResultExt;
 use rquickjs::{Coerced, Ctx, Exception, FromJs, Object, Result, Value};
 
+use crate::utils::Overflow;
+
 use super::{
     CalendarOps, HOUR_OUT_OF_RANGE, INVALID_TIME, MICROSECOND_OUT_OF_RANGE,
     MILLISECOND_OUT_OF_RANGE, MINUTE_OUT_OF_RANGE, NANOSECOND_OUT_OF_RANGE, SECOND_OUT_OF_RANGE,
@@ -50,6 +52,7 @@ impl PreparedFields {
         obj: &Object<'_>,
         calendar: &dyn CalendarOps,
         set: FieldSet,
+        require_at_least_one: bool,
     ) -> Result<Self> {
         let include_time = !matches!(set, FieldSet::Date);
         let day = integer_field(ctx, obj, "day", true)?;
@@ -85,7 +88,7 @@ impl PreparedFields {
             None
         };
         let year = integer_field(ctx, obj, "year", false)?;
-        Ok(Self {
+        let fields = Self {
             date: DateFields {
                 day,
                 era,
@@ -104,7 +107,31 @@ impl PreparedFields {
             },
             offset,
             time_zone,
-        })
+        };
+        if require_at_least_one {
+            fields.require_partial(ctx)?;
+        }
+        Ok(fields)
+    }
+
+    fn require_partial(&self, ctx: &Ctx<'_>) -> Result<()> {
+        if self.date.day.is_none()
+            && self.date.era.is_none()
+            && self.date.era_year.is_none()
+            && self.date.month.is_none()
+            && self.date.month_code.is_none()
+            && self.date.year.is_none()
+            && self.time.hour.is_none()
+            && self.time.microsecond.is_none()
+            && self.time.millisecond.is_none()
+            && self.time.minute.is_none()
+            && self.time.nanosecond.is_none()
+            && self.time.second.is_none()
+            && self.offset.is_none()
+        {
+            return Err(Exception::throw_type(ctx, "No supported fields provided"));
+        }
+        Ok(())
     }
 }
 
@@ -129,28 +156,56 @@ impl DateFields {
 }
 
 impl TimeFields {
-    pub(crate) fn resolve(&self, ctx: &Ctx<'_>, original: Time) -> Result<Time> {
-        let mut builder = original.with();
+    pub(crate) fn read(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Self> {
+        Ok(Self {
+            hour: integer_field(ctx, obj, "hour", false)?,
+            microsecond: integer_field(ctx, obj, "microsecond", false)?,
+            millisecond: integer_field(ctx, obj, "millisecond", false)?,
+            minute: integer_field(ctx, obj, "minute", false)?,
+            nanosecond: integer_field(ctx, obj, "nanosecond", false)?,
+            second: integer_field(ctx, obj, "second", false)?,
+        })
+    }
+
+    pub(crate) fn resolve(&self, ctx: &Ctx<'_>, org: Time, opt: Overflow) -> Result<Time> {
+        let mut builder = org.with();
+        let regulate = |value: i32, max: i32| {
+            if opt == Overflow::Constrain {
+                value.clamp(0, max)
+            } else {
+                value
+            }
+        };
         if let Some(value) = self.hour {
-            builder = builder.hour(i8::try_from(value).or_throw_range(ctx, HOUR_OUT_OF_RANGE)?);
+            builder = builder
+                .hour(i8::try_from(regulate(value, 23)).or_throw_range(ctx, HOUR_OUT_OF_RANGE)?);
         }
         if let Some(value) = self.minute {
-            builder = builder.minute(i8::try_from(value).or_throw_range(ctx, MINUTE_OUT_OF_RANGE)?);
+            builder = builder.minute(
+                i8::try_from(regulate(value, 59)).or_throw_range(ctx, MINUTE_OUT_OF_RANGE)?,
+            );
         }
         if let Some(value) = self.second {
-            builder = builder.second(i8::try_from(value).or_throw_range(ctx, SECOND_OUT_OF_RANGE)?);
+            builder = builder.second(
+                i8::try_from(regulate(value, 59)).or_throw_range(ctx, SECOND_OUT_OF_RANGE)?,
+            );
         }
         if let Some(value) = self.millisecond {
-            builder = builder
-                .millisecond(i16::try_from(value).or_throw_range(ctx, MILLISECOND_OUT_OF_RANGE)?);
+            builder = builder.millisecond(
+                i16::try_from(regulate(value, 999))
+                    .or_throw_range(ctx, MILLISECOND_OUT_OF_RANGE)?,
+            );
         }
         if let Some(value) = self.microsecond {
-            builder = builder
-                .microsecond(i16::try_from(value).or_throw_range(ctx, MICROSECOND_OUT_OF_RANGE)?);
+            builder = builder.microsecond(
+                i16::try_from(regulate(value, 999))
+                    .or_throw_range(ctx, MICROSECOND_OUT_OF_RANGE)?,
+            );
         }
         if let Some(value) = self.nanosecond {
-            builder = builder
-                .nanosecond(i16::try_from(value).or_throw_range(ctx, NANOSECOND_OUT_OF_RANGE)?);
+            builder = builder.nanosecond(
+                i16::try_from(regulate(value, 999)).or_throw_range(ctx, NANOSECOND_OUT_OF_RANGE)?,
+            );
         }
         builder.build().or_throw_range(ctx, INVALID_TIME)
     }
@@ -180,7 +235,7 @@ fn integer_field(
         return Ok(None);
     }
     let number = Coerced::<f64>::from_js(obj.ctx(), value)?.0;
-    if !number.is_finite() || number < i32::MIN as f64 || number > i32::MAX as f64 {
+    if !number.is_finite() {
         return Err(Exception::throw_range(ctx, "Invalid calendar field"));
     }
     let integer = number.trunc() as i32;

@@ -130,6 +130,21 @@ describe("Temporal.PlainTime", () => {
       const updated = pt1.with({ hour: 15 });
       expect(updated.hour).toBe(15);
     });
+
+    it("respects overflow options in with()", () => {
+      const updated = pt1.with({ hour: 1e10, minute: -1 });
+      expect([updated.hour, updated.minute]).toEqual([23, 0]);
+      expect(pt1.with({ second: 60 }, { overflow: "constrain" }).second).toBe(
+        59
+      );
+      expect(() => pt1.with({ hour: 24 }, { overflow: "reject" })).toThrow(
+        RangeError
+      );
+      expect(() => pt1.with({ hour: 1 }, { overflow: "invalid" })).toThrow(
+        RangeError
+      );
+      expect(() => pt1.with({ hour: 1 }, null)).toThrow(TypeError);
+    });
   });
 
   describe("properties", () => {

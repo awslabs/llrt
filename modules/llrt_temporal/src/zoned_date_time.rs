@@ -12,12 +12,12 @@ use rquickjs::{
     Object, Result, Value,
 };
 
-use crate::utils::parse_temporal_calendar;
 use crate::utils::span::SpanExt;
 use crate::utils::time_zone::parse_temporal_time_zone;
 use crate::utils::zoned::ZonedExt;
 use crate::utils::zoned_difference::ZonedDifferenceExt;
 use crate::utils::zoned_round::ZonedRoundOption;
+use crate::utils::{get_overflow, parse_temporal_calendar};
 
 use super::calendar::{split_calendar_annotation, Calendar, CalendarDateFields, CalendarOps};
 use super::duration::Duration;
@@ -45,8 +45,8 @@ impl ZonedDateTime {
 
     #[qjs(static)]
     fn compare(ctx: Ctx<'_>, datetime1: Value<'_>, datetime2: Value<'_>) -> Result<i8> {
-        let zdt1 = Self::from(ctx.clone(), datetime1)?;
-        let zdt2 = Self::from(ctx.clone(), datetime2)?;
+        let zdt1 = Self::from(ctx.clone(), datetime1, Opt(None))?;
+        let zdt2 = Self::from(ctx.clone(), datetime2, Opt(None))?;
         Ok(match zdt1.inner.cmp(&zdt2.inner) {
             Ordering::Less => -1,
             Ordering::Equal => 0,
@@ -55,12 +55,13 @@ impl ZonedDateTime {
     }
 
     #[qjs(static)]
-    fn from(ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
+    fn from(ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         if let Some(obj) = info.as_object() {
             if let Some(cls) = Class::<Self>::from_object(obj) {
+                let _ = get_overflow(&ctx, options.0.as_ref())?;
                 return Ok(cls.borrow().clone());
             }
-            return Self::from_object(&ctx, obj);
+            return Self::from_object(&ctx, obj, options.0.as_ref());
         }
 
         let str = info
@@ -68,15 +69,18 @@ impl ZonedDateTime {
             .and_then(|s| s.to_string().ok())
             .or_throw_type(&ctx, "Cannot convert value to string")?;
 
-        Self::from_str(&ctx, &str)
+        let zoned = Self::from_str(&ctx, &str)?;
+        let _ = get_overflow(&ctx, options.0.as_ref())?;
+        Ok(zoned)
     }
 
-    fn add(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
+    fn add(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
         let span = duration.into_inner();
+        let overflow = get_overflow(&ctx, options.0.as_ref())?;
         let date = self
             .get_ops()
-            .date_add(&ctx, &self.inner.date(), span.date_part())?;
+            .date_add(&ctx, &self.inner.date(), span.date_part(), overflow)?;
         let zoned = with_calendar_date(&ctx, &self.inner, &date)?
             .checked_add(span.time_part())
             .or_throw_range(&ctx, "")?;
@@ -85,7 +89,7 @@ impl ZonedDateTime {
     }
 
     fn equals(&self, ctx: Ctx<'_>, other: Value<'_>) -> Result<bool> {
-        let other = Self::from(ctx, other)?;
+        let other = Self::from(ctx, other, Opt(None))?;
         Ok(self.inner.timestamp() == other.inner.timestamp()
             && self.inner.time_zone().primary_iana_name()
                 == other.inner.time_zone().primary_iana_name()
@@ -125,12 +129,13 @@ impl ZonedDateTime {
         Ok(Duration::new_object(span))
     }
 
-    fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
+    fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
         let span = duration.into_inner();
-        let date = self
-            .get_ops()
-            .date_subtract(&ctx, &self.inner.date(), span.date_part())?;
+        let overflow = get_overflow(&ctx, options.0.as_ref())?;
+        let date =
+            self.get_ops()
+                .date_subtract(&ctx, &self.inner.date(), span.date_part(), overflow)?;
         let zoned = with_calendar_date(&ctx, &self.inner, &date)?
             .checked_sub(span.time_part())
             .or_throw_range(&ctx, "")?;
@@ -188,8 +193,10 @@ impl ZonedDateTime {
         ))
     }
 
-    fn with(&self, ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
-        let zoned = self.inner.zoned_with_calendar(&ctx, &info, &self.ca)?;
+    fn with(&self, ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
+        let zoned = self
+            .inner
+            .zoned_with_calendar(&ctx, &info, &self.ca, options.0.as_ref())?;
         let ca = self.ca.clone();
         Ok(Self { inner: zoned, ca })
     }
@@ -375,9 +382,9 @@ impl ZonedDateTime {
         Self::from_parts(&ts, tz, ca)
     }
 
-    fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Self> {
+    fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>, options: Option<&Value<'_>>) -> Result<Self> {
         let ca = Calendar::from_object(ctx, obj)?;
-        let zoned = Zoned::from_object_with_calendar(ctx, obj, &ca)?;
+        let zoned = Zoned::from_object_with_calendar(ctx, obj, &ca, options)?;
         Ok(Self { inner: zoned, ca })
     }
 

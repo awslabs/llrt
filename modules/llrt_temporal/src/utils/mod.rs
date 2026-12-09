@@ -19,9 +19,33 @@ use std::str::FromStr;
 
 use jiff::{RoundMode, Unit};
 use llrt_utils::result::ResultExt;
-use rquickjs::{Ctx, Exception, Result, Value};
+use rquickjs::{prelude::Coerced, Ctx, Exception, FromJs, Result, Value};
 
 use crate::calendar::Calendar;
+
+const CONVERT_ERROR: &str = "Cannot convert value to object";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Overflow {
+    Constrain,
+    Reject,
+}
+
+pub(crate) fn get_overflow(ctx: &Ctx<'_>, options: Option<&Value<'_>>) -> Result<Overflow> {
+    let Some(options) = options.filter(|value| !value.is_undefined()) else {
+        return Ok(Overflow::Constrain);
+    };
+    let obj = options.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
+    let value = obj.get::<_, Value>("overflow")?;
+    if value.is_undefined() {
+        return Ok(Overflow::Constrain);
+    }
+    match Coerced::<String>::from_js(obj.ctx(), value)?.0.as_str() {
+        "constrain" => Ok(Overflow::Constrain),
+        "reject" => Ok(Overflow::Reject),
+        _ => Err(Exception::throw_range(ctx, "Invalid overflow option")),
+    }
+}
 
 pub(crate) trait RoundBuilder: Sized {
     fn new() -> Self;
