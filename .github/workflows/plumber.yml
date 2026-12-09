@@ -1,0 +1,28 @@
+name: LLRT Plumber
+on:
+  push:
+    branches:
+      - "main"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  plumber:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # lets Plumber read the workflow states and one run log to prove the token scope
+      security-events: write # uploads the SARIF report to code scanning
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Plumber
+        uses: getplumber/plumber@v0.7.29
+        with:
+          min-points: 85
+          # Pull requests from forks get a read-only token, so the code scanning upload is skipped there
+          upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
