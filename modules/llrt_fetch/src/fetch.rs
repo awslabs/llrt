@@ -1723,8 +1723,8 @@ mod tests {
         all(feature = "tls-graviola", target_arch = "x86_64"),
         feature = "tls-openssl"
     ))]
-    const ENCRYPTED_KEY_ERROR: &str =
-        "Failed to build TLS config. Invalid key: encrypted keys are not supported";
+    const UNSUPPORTED_KEY_ERROR: &str =
+        "Failed to build TLS config. Invalid key: unsupported encryption algorithm";
 
     #[cfg(any(
         feature = "tls-ring",
@@ -1799,7 +1799,10 @@ mod tests {
                         "error:1C80006B:Provider routines::wrong final block length",
                     )
                 } else {
-                    (ENCRYPTED_KEY_ERROR, ENCRYPTED_KEY_ERROR)
+                    (
+                        "error:1E08010C:DECODER routines::unsupported",
+                        UNSUPPORTED_KEY_ERROR,
+                    )
                 };
                 assert_eq!(
                     result[..6],
@@ -1880,12 +1883,13 @@ mod tests {
                 let result =
                     call_test::<Vec<String>, _>(&ctx, &module, (addr, ca, cert, keys)).await;
 
-                let expected = if cfg!(feature = "tls-openssl") {
-                    "Hello, LLRT!".to_string()
+                let hello = "Hello, LLRT!".to_string();
+                let traditional = if cfg!(feature = "tls-openssl") {
+                    hello.clone()
                 } else {
-                    format!("Error: {ENCRYPTED_KEY_ERROR}")
+                    ["Error: ", UNSUPPORTED_KEY_ERROR].concat()
                 };
-                assert_eq!(result, [expected.clone(), expected]);
+                assert_eq!(result, [hello, traditional]);
             })
         })
         .await;
@@ -1921,10 +1925,10 @@ mod tests {
                         const describe = (options) => {
                             try {
                                 new Agent(options);
-                                return "no error";
+                                return ["no error"];
                             } catch (e) {
                                 const stack = Array.isArray(e.opensslErrorStack);
-                                return [e.name, e.message, e.code, e.library, e.reason, stack].join("|");
+                                return [e.name, e.message, e.code, e.library, e.reason, stack].map(String);
                             }
                         };
 
@@ -1952,53 +1956,76 @@ mod tests {
                 .await
                 .unwrap();
 
-                let result = call_test::<Vec<String>, _>(
+                let result = call_test::<Vec<Vec<String>>, _>(
                     &ctx,
                     &module,
                     (cert, key, encrypted_key, traditional_key),
                 )
                 .await;
 
-                let type_error = |received: &str| {
-                    format!(
-                        "TypeError|The \"options.passphrase\" property must be of type string. \
-                         Received {received}|ERR_INVALID_ARG_TYPE|||false"
-                    )
-                };
-                let (bad_decrypt, too_long) = if cfg!(feature = "tls-openssl") {
-                    (
-                        "Error|error:1C800064:Provider routines::bad decrypt|ERR_OSSL_BAD_DECRYPT|\
-                         Provider routines|bad decrypt|true"
-                            .to_string(),
-                        "Error|error:07880109:common libcrypto routines::interrupted or cancelled|\
-                         ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED|common libcrypto routines|\
-                         interrupted or cancelled|false"
-                            .to_string(),
-                    )
+                macro_rules! type_error {
+                    ($received:literal) => {
+                        &[
+                            "TypeError",
+                            concat!(
+                                "The \"options.passphrase\" property must be of type string. \
+                                 Received ",
+                                $received
+                            ),
+                            "ERR_INVALID_ARG_TYPE",
+                            "undefined",
+                            "undefined",
+                            "false",
+                        ]
+                    };
+                }
+                let openssl = cfg!(feature = "tls-openssl");
+                let bad_decrypt = [
+                    "Error",
+                    "error:1C800064:Provider routines::bad decrypt",
+                    "ERR_OSSL_BAD_DECRYPT",
+                    "Provider routines",
+                    "bad decrypt",
+                    if openssl { "true" } else { "false" },
+                ];
+                let traditional = if openssl {
+                    bad_decrypt
                 } else {
-                    let error = format!("Error|{ENCRYPTED_KEY_ERROR}||||false");
-                    (error.clone(), error)
-                };
-                assert_eq!(
-                    result,
                     [
-                        type_error("type number (5)"),
-                        type_error("type number (-0)"),
-                        type_error("type boolean (true)"),
-                        type_error("type symbol (Symbol(x))"),
-                        type_error("function f"),
-                        type_error("an instance of Uint8Array"),
-                        type_error("[Object: null prototype] {}"),
-                        "no error".to_string(),
-                        "no error".to_string(),
-                        "no error".to_string(),
-                        "no error".to_string(),
-                        bad_decrypt.clone(),
-                        bad_decrypt.clone(),
-                        bad_decrypt,
-                        too_long,
+                        "Error",
+                        UNSUPPORTED_KEY_ERROR,
+                        "undefined",
+                        "undefined",
+                        "undefined",
+                        "false",
                     ]
-                );
+                };
+                let too_long = [
+                    "Error",
+                    "error:07880109:common libcrypto routines::interrupted or cancelled",
+                    "ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED",
+                    "common libcrypto routines",
+                    "interrupted or cancelled",
+                    "false",
+                ];
+                let expected: [&[&str]; 15] = [
+                    type_error!("type number (5)"),
+                    type_error!("type number (-0)"),
+                    type_error!("type boolean (true)"),
+                    type_error!("type symbol (Symbol(x))"),
+                    type_error!("function f"),
+                    type_error!("an instance of Uint8Array"),
+                    type_error!("[Object: null prototype] {}"),
+                    &["no error"],
+                    &["no error"],
+                    &["no error"],
+                    &["no error"],
+                    &bad_decrypt,
+                    &bad_decrypt,
+                    &traditional,
+                    &too_long,
+                ];
+                assert_eq!(result, expected);
             })
         })
         .await;
