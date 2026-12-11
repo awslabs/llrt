@@ -144,6 +144,24 @@ describe("Instance methods", () => {
   const zdt1 = Temporal.ZonedDateTime.from("2020-01-01T12:00:00+00:00[UTC]");
   const zdt2 = Temporal.ZonedDateTime.from("2020-01-02T12:00:00+00:00[UTC]");
 
+  it("respects overflow options in add() and subtract()", () => {
+    const january = Temporal.ZonedDateTime.from("2019-01-31T12:00[UTC]");
+    const march = Temporal.ZonedDateTime.from("2019-03-31T12:00[UTC]");
+    expect(january.add({ months: 1 }).day).toBe(28);
+    expect(march.subtract({ months: 1 }).day).toBe(28);
+    expect(() =>
+      january.add({ months: 1, hours: 24 }, { overflow: "reject" })
+    ).toThrow(RangeError);
+    expect(() => march.subtract({ months: 1 }, { overflow: "reject" })).toThrow(
+      RangeError
+    );
+
+    expect(() => zdt1.add({ hours: 1 }, { overflow: "invalid" })).toThrow(
+      RangeError
+    );
+    expect(() => zdt1.subtract({ hours: 1 }, null)).toThrow(TypeError);
+  });
+
   describe("Temporal.ZonedDateTime.prototype.add()", () => {
     it("Adding a duration", () => {
       const start = Temporal.ZonedDateTime.from(
@@ -607,6 +625,127 @@ describe("Instance properties", () => {
     expect(zdt.daysInMonth).toBe(31);
     expect(zdt.daysInYear).toBe(366);
     expect(zdt.inLeapYear).toBe(true);
+  });
+
+  it("reports the exact time-zone offset in nanoseconds", () => {
+    for (const [input, expected] of [
+      ["2024-01-01T12:00[UTC]", 0],
+      ["2024-01-01T12:00[+05:45]", 20_700_000_000_000],
+      ["2024-01-01T12:00[America/New_York]", -18_000_000_000_000],
+      ["2024-07-01T12:00[America/New_York]", -14_400_000_000_000],
+      ["1952-10-15T12:00[Pacific/Niue]", -40_780_000_000_000],
+    ] as const) {
+      const value = Temporal.ZonedDateTime.from(input);
+      expect(typeof value.offsetNanoseconds).toBe("number");
+      expect(value.offsetNanoseconds).toBe(expected);
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(
+      Temporal.ZonedDateTime.prototype,
+      "offsetNanoseconds"
+    );
+    expect(descriptor?.get).toBeTypeOf("function");
+    expect(descriptor?.set).toBeUndefined();
+    expect(() => descriptor?.get?.call({})).toThrow(TypeError);
+    expect(
+      new Temporal.ZonedDateTime(0n, "UTC", "buddhist").offsetNanoseconds
+    ).toBe(0);
+  });
+
+  it("reports the calendar month code for the local date", () => {
+    for (const calendar of ["iso8601", "gregory"]) {
+      for (let month = 1; month <= 12; month++) {
+        const value = Temporal.ZonedDateTime.from({
+          calendar,
+          timeZone: "UTC",
+          year: 2024,
+          month,
+          day: 1,
+        });
+        expect(value.monthCode).toBe(`M${String(month).padStart(2, "0")}`);
+      }
+
+      const local = new Temporal.ZonedDateTime(
+        0n,
+        "America/New_York",
+        calendar
+      );
+      expect(local.monthCode).toBe("M12");
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(
+      Temporal.ZonedDateTime.prototype,
+      "monthCode"
+    );
+    expect(descriptor?.get).toBeTypeOf("function");
+    expect(descriptor?.set).toBeUndefined();
+    expect(() => descriptor?.get?.call({})).toThrow(TypeError);
+    for (const calendar of [
+      "buddhist",
+      "chinese",
+      "coptic",
+      "dangi",
+      "ethiopic",
+      "ethioaa",
+      "hebrew",
+      "indian",
+      "islamic-civil",
+      "islamic-tbla",
+      "islamic-umalqura",
+      "japanese",
+      "persian",
+      "roc",
+    ]) {
+      const value = new Temporal.ZonedDateTime(0n, "UTC", calendar);
+      expect(value.monthCode).toMatch(/^M\d{2}L?$/);
+    }
+  });
+
+  it("reports ISO week fields across year and time-zone boundaries", () => {
+    for (const [date, dayOfWeek, weekOfYear, yearOfWeek] of [
+      ["2019-12-29", 7, 52, 2019],
+      ["2019-12-30", 1, 1, 2020],
+      ["2021-01-01", 5, 53, 2020],
+      ["2021-01-04", 1, 1, 2021],
+    ] as const) {
+      const value = Temporal.ZonedDateTime.from(`${date}T12:00[UTC]`);
+      expect(value.dayOfWeek).toBe(dayOfWeek);
+      expect(value.weekOfYear).toBe(weekOfYear);
+      expect(value.yearOfWeek).toBe(yearOfWeek);
+      expect(value.daysInWeek).toBe(7);
+      expect(value.monthsInYear).toBe(12);
+    }
+
+    const utc = new Temporal.ZonedDateTime(0n, "UTC");
+    const newYork = new Temporal.ZonedDateTime(0n, "America/New_York");
+    expect([utc.dayOfWeek, utc.weekOfYear, utc.yearOfWeek]).toEqual([
+      4, 1, 1970,
+    ]);
+    expect([newYork.dayOfWeek, newYork.weekOfYear, newYork.yearOfWeek]).toEqual(
+      [3, 1, 1970]
+    );
+  });
+
+  it("reports Gregorian and ICU calendar fields", () => {
+    const gregory = Temporal.ZonedDateTime.from(
+      "2021-01-01T12:00[UTC][u-ca=gregory]"
+    );
+    expect(gregory.dayOfWeek).toBe(5);
+    expect(gregory.daysInWeek).toBe(7);
+    expect(gregory.monthsInYear).toBe(12);
+    expect(gregory.weekOfYear).toBeUndefined();
+    expect(gregory.yearOfWeek).toBeUndefined();
+
+    const buddhist = new Temporal.ZonedDateTime(0n, "UTC", "buddhist");
+    expect([buddhist.year, buddhist.era, buddhist.eraYear]).toEqual([
+      2513,
+      "be",
+      2513,
+    ]);
+    expect(buddhist.daysInWeek).toBe(7);
+    expect(buddhist.monthsInYear).toBe(12);
+    expect(buddhist.weekOfYear).toBeUndefined();
+    expect(buddhist.yearOfWeek).toBeUndefined();
   });
 
   it("has correct toStringTag", () => {

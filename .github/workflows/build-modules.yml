@@ -26,13 +26,28 @@ jobs:
   build:
     name: ${{ inputs.arch }}-${{ inputs.platform }}-${{ inputs.crypto }}
     runs-on: ${{ inputs.os }}
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_WARNINGS: deny
+      RUST_BACKTRACE: short
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          toolchain: ${{ inputs.toolchain }}
+          persist-credentials: false
+      - name: Setup Rust
+        shell: bash
+        env:
+          RUST_TOOLCHAIN: ${{ inputs.toolchain }}
+        run: |
+          rustup toolchain install "${RUST_TOOLCHAIN:-stable}" --profile minimal --no-self-update
+          rustup override set "${RUST_TOOLCHAIN:-stable}"
+          rustc --version --verbose
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
           cache-bin: false
       - name: Install Windows OpenSSL
         if: inputs.platform == 'windows' && inputs.crypto == 'openssl'

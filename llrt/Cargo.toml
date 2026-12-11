@@ -17,6 +17,7 @@ bindgen = ["llrt_core/bindgen"]
 
 pqc = ["llrt_core/pqc"]
 intl402 = ["llrt_core/intl402"]
+extended-icu = ["llrt_core/extended-icu"]
 
 # TLS crypto backend features
 tls-ring = ["llrt_core/tls-ring"]

@@ -2,18 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::{cmp::Ordering, str::FromStr};
 
-use jiff::tz::TimeZone;
-use jiff::{civil::Time, Timestamp};
+use jiff::{civil::Time, tz::TimeZone, Timestamp};
 use llrt_utils::result::ResultExt;
 use rquickjs::{
-    atom::PredefinedAtom, class::Trace, prelude::Rest, Class, Ctx, Exception, JsLifetime, Object,
-    Result, Value,
+    atom::PredefinedAtom,
+    class::Trace,
+    prelude::{Opt, Rest},
+    Class, Ctx, Exception, JsLifetime, Object, Result, Value,
 };
 
-use crate::utils::calendar::Calendar;
+use crate::utils::span::SpanExt;
 use crate::utils::time::{fill_from_iter, TimeExt};
 use crate::utils::time_round::TimeRoundOption;
 
+use super::calendar::Calendar;
 use super::duration::Duration;
 use super::plain_date_time::PlainDateTime;
 use super::zoned_date_time::ZonedDateTime;
@@ -71,8 +73,7 @@ impl PlainTime {
 
     fn add(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
-        let span = duration.into_inner();
-        let time = self.inner.checked_add(span).or_throw_range(&ctx, "")?;
+        let time = self.inner.wrapping_add(duration.into_inner().time_part());
         Ok(Self { inner: time })
     }
 
@@ -94,8 +95,7 @@ impl PlainTime {
 
     fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
-        let span = duration.into_inner();
-        let time = self.inner.checked_sub(span).or_throw_range(&ctx, "")?;
+        let time = self.inner.wrapping_sub(duration.into_inner().time_part());
         Ok(Self { inner: time })
     }
 
@@ -122,8 +122,8 @@ impl PlainTime {
         ))
     }
 
-    fn with(&self, ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
-        let time = self.inner.time_with(&ctx, &info)?;
+    fn with(&self, ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
+        let time = self.inner.time_with(&ctx, &info, options.0.as_ref())?;
         Ok(Self { inner: time })
     }
 

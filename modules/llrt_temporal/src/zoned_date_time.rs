@@ -2,22 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::{cmp::Ordering, str::FromStr};
 
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, ZonedDateTime as Zoned, ZonedDateTimeDifference as ZonedDifference};
+use jiff::{
+    civil::Date, tz::TimeZone, Timestamp, ZonedDateTime as Zoned,
+    ZonedDateTimeDifference as ZonedDifference,
+};
 use llrt_utils::result::ResultExt;
-use rquickjs::Object;
 use rquickjs::{
     atom::PredefinedAtom, class::Trace, prelude::Opt, BigInt, Class, Ctx, Exception, JsLifetime,
-    Result, Value,
+    Object, Result, Value,
 };
 
-use crate::utils::calendar::{split_calendar_annotation, Calendar};
-use crate::utils::parse_temporal_calendar;
+use crate::utils::span::SpanExt;
 use crate::utils::time_zone::parse_temporal_time_zone;
 use crate::utils::zoned::ZonedExt;
 use crate::utils::zoned_difference::ZonedDifferenceExt;
 use crate::utils::zoned_round::ZonedRoundOption;
+use crate::utils::{get_overflow, parse_temporal_calendar};
 
+use super::calendar::{split_calendar_annotation, Calendar, CalendarDateFields, CalendarOps};
 use super::duration::Duration;
 use super::extract_bigint_or_number;
 use super::instant::Instant;
@@ -43,8 +45,8 @@ impl ZonedDateTime {
 
     #[qjs(static)]
     fn compare(ctx: Ctx<'_>, datetime1: Value<'_>, datetime2: Value<'_>) -> Result<i8> {
-        let zdt1 = Self::from(ctx.clone(), datetime1)?;
-        let zdt2 = Self::from(ctx.clone(), datetime2)?;
+        let zdt1 = Self::from(ctx.clone(), datetime1, Opt(None))?;
+        let zdt2 = Self::from(ctx.clone(), datetime2, Opt(None))?;
         Ok(match zdt1.inner.cmp(&zdt2.inner) {
             Ordering::Less => -1,
             Ordering::Equal => 0,
@@ -53,12 +55,13 @@ impl ZonedDateTime {
     }
 
     #[qjs(static)]
-    fn from(ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
+    fn from(ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         if let Some(obj) = info.as_object() {
             if let Some(cls) = Class::<Self>::from_object(obj) {
+                let _ = get_overflow(&ctx, options.0.as_ref())?;
                 return Ok(cls.borrow().clone());
             }
-            return Self::from_object(&ctx, obj);
+            return Self::from_object(&ctx, obj, options.0.as_ref());
         }
 
         let str = info
@@ -66,19 +69,27 @@ impl ZonedDateTime {
             .and_then(|s| s.to_string().ok())
             .or_throw_type(&ctx, "Cannot convert value to string")?;
 
-        Self::from_str(&ctx, &str)
+        let zoned = Self::from_str(&ctx, &str)?;
+        let _ = get_overflow(&ctx, options.0.as_ref())?;
+        Ok(zoned)
     }
 
-    fn add(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
+    fn add(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
         let span = duration.into_inner();
-        let zoned = self.inner.checked_add(span).or_throw_range(&ctx, "")?;
+        let overflow = get_overflow(&ctx, options.0.as_ref())?;
+        let date = self
+            .get_ops()
+            .date_add(&ctx, &self.inner.date(), span.date_part(), overflow)?;
+        let zoned = with_calendar_date(&ctx, &self.inner, &date)?
+            .checked_add(span.time_part())
+            .or_throw_range(&ctx, "")?;
         let ca = self.ca.clone();
         Ok(Self { inner: zoned, ca })
     }
 
     fn equals(&self, ctx: Ctx<'_>, other: Value<'_>) -> Result<bool> {
-        let other = Self::from(ctx, other)?;
+        let other = Self::from(ctx, other, Opt(None))?;
         Ok(self.inner.timestamp() == other.inner.timestamp()
             && self.inner.time_zone().primary_iana_name()
                 == other.inner.time_zone().primary_iana_name()
@@ -118,10 +129,16 @@ impl ZonedDateTime {
         Ok(Duration::new_object(span))
     }
 
-    fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
+    fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
         let span = duration.into_inner();
-        let zoned = self.inner.checked_sub(span).or_throw_range(&ctx, "")?;
+        let overflow = get_overflow(&ctx, options.0.as_ref())?;
+        let date =
+            self.get_ops()
+                .date_subtract(&ctx, &self.inner.date(), span.date_part(), overflow)?;
+        let zoned = with_calendar_date(&ctx, &self.inner, &date)?
+            .checked_sub(span.time_part())
+            .or_throw_range(&ctx, "")?;
         let ca = self.ca.clone();
         Ok(Self { inner: zoned, ca })
     }
@@ -176,8 +193,10 @@ impl ZonedDateTime {
         ))
     }
 
-    fn with(&self, ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
-        let zoned = self.inner.zoned_with(&ctx, &info)?;
+    fn with(&self, ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
+        let zoned = self
+            .inner
+            .zoned_with_calendar(&ctx, &info, &self.ca, options.0.as_ref())?;
         let ca = self.ca.clone();
         Ok(Self { inner: zoned, ca })
     }
@@ -195,23 +214,43 @@ impl ZonedDateTime {
     }
 
     #[qjs(get)]
-    fn day(&self) -> i8 {
-        self.inner.day()
+    fn day(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.day)
     }
 
     #[qjs(get)]
-    fn day_of_year(&self) -> i16 {
-        self.inner.day_of_year()
+    fn day_of_week(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.day_of_week)
     }
 
     #[qjs(get)]
-    fn days_in_month(&self) -> i8 {
-        self.inner.days_in_month()
+    fn day_of_year(&self, ctx: Ctx<'_>) -> Result<i16> {
+        Ok(self.get_date_fields(&ctx)?.day_of_year)
     }
 
     #[qjs(get)]
-    fn days_in_year(&self) -> i16 {
-        self.inner.days_in_year()
+    fn days_in_month(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.days_in_month)
+    }
+
+    #[qjs(get)]
+    fn days_in_week(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.days_in_week)
+    }
+
+    #[qjs(get)]
+    fn days_in_year(&self, ctx: Ctx<'_>) -> Result<i16> {
+        Ok(self.get_date_fields(&ctx)?.days_in_year)
+    }
+
+    #[qjs(get)]
+    fn era(&self, ctx: Ctx<'_>) -> Result<Option<String>> {
+        Ok(self.get_date_fields(&ctx)?.era)
+    }
+
+    #[qjs(get)]
+    fn era_year(&self, ctx: Ctx<'_>) -> Result<Option<i32>> {
+        Ok(self.get_date_fields(&ctx)?.era_year)
     }
 
     #[qjs(get)]
@@ -232,8 +271,8 @@ impl ZonedDateTime {
     }
 
     #[qjs(get)]
-    fn in_leap_year(&self) -> bool {
-        self.inner.in_leap_year()
+    fn in_leap_year(&self, ctx: Ctx<'_>) -> Result<bool> {
+        Ok(self.get_date_fields(&ctx)?.in_leap_year)
     }
 
     #[qjs(get)]
@@ -252,8 +291,18 @@ impl ZonedDateTime {
     }
 
     #[qjs(get)]
-    fn month(&self) -> i8 {
-        self.inner.month()
+    fn month(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.month)
+    }
+
+    #[qjs(get)]
+    fn month_code(&self) -> Result<String> {
+        Ok(self.get_ops().month_code(&self.inner.date()))
+    }
+
+    #[qjs(get)]
+    fn months_in_year(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.months_in_year)
     }
 
     #[qjs(get)]
@@ -271,6 +320,11 @@ impl ZonedDateTime {
     }
 
     #[qjs(get)]
+    fn offset_nanoseconds(&self) -> i64 {
+        i64::from(self.inner.offset().seconds()) * 1_000_000_000
+    }
+
+    #[qjs(get)]
     fn second(&self) -> i8 {
         self.inner.second()
     }
@@ -285,8 +339,18 @@ impl ZonedDateTime {
     }
 
     #[qjs(get)]
-    fn year(&self) -> i16 {
-        self.inner.year()
+    fn week_of_year(&self, ctx: Ctx<'_>) -> Result<Option<i8>> {
+        Ok(self.get_date_fields(&ctx)?.week_of_year)
+    }
+
+    #[qjs(get)]
+    fn year(&self, ctx: Ctx<'_>) -> Result<i32> {
+        Ok(self.get_date_fields(&ctx)?.year)
+    }
+
+    #[qjs(get)]
+    fn year_of_week(&self, ctx: Ctx<'_>) -> Result<Option<i16>> {
+        Ok(self.get_date_fields(&ctx)?.year_of_week)
     }
 
     #[qjs(prop, rename = PredefinedAtom::SymbolToStringTag, configurable)]
@@ -318,9 +382,9 @@ impl ZonedDateTime {
         Self::from_parts(&ts, tz, ca)
     }
 
-    fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Self> {
-        let zoned = Zoned::from_object(ctx, obj)?;
+    fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>, options: Option<&Value<'_>>) -> Result<Self> {
         let ca = Calendar::from_object(ctx, obj)?;
+        let zoned = Zoned::from_object_with_calendar(ctx, obj, &ca, options)?;
         Ok(Self { inner: zoned, ca })
     }
 
@@ -348,6 +412,14 @@ impl ZonedDateTime {
     pub(crate) fn new_object(zoned: Zoned, ca: Calendar) -> Self {
         Self { inner: zoned, ca }
     }
+
+    fn get_ops(&self) -> &dyn CalendarOps {
+        self.ca.ops()
+    }
+
+    fn get_date_fields(&self, ctx: &Ctx<'_>) -> Result<CalendarDateFields> {
+        self.get_ops().fields(ctx, &self.inner.date())
+    }
 }
 
 enum Direction {
@@ -374,4 +446,14 @@ fn get_timezone_direction(ctx: &Ctx<'_>, val: &Value<'_>) -> Result<Direction> {
         }
     }
     Err(Exception::throw_type(ctx, "Invalid direction"))
+}
+
+fn with_calendar_date(ctx: &Ctx<'_>, zoned: &Zoned, date: &Date) -> Result<Zoned> {
+    zoned
+        .with()
+        .year(date.year())
+        .month(date.month())
+        .day(date.day())
+        .build()
+        .or_throw_range(ctx, "")
 }

@@ -33,6 +33,17 @@ describe("Temporal.PlainTime", () => {
       expect(later.hour).toBe(13);
     });
 
+    it("add() and subtract() wrap around midnight and ignore date units", () => {
+      expect(
+        Temporal.PlainTime.from("23:00").add({ hours: 2 }).toString()
+      ).toBe("01:00:00");
+      expect(
+        Temporal.PlainTime.from("01:00")
+          .subtract({ days: 1, hours: 2 })
+          .toString()
+      ).toBe("23:00:00");
+    });
+
     it("compare() method works for two PlainTime objects", () => {
       expect(Temporal.PlainTime.compare(pt1, pt2)).toBe(-1);
       expect(Temporal.PlainTime.compare(pt2, pt1)).toBe(1);
@@ -118,6 +129,21 @@ describe("Temporal.PlainTime", () => {
     it("with() method returns a new PlainTime with updated fields", () => {
       const updated = pt1.with({ hour: 15 });
       expect(updated.hour).toBe(15);
+    });
+
+    it("respects overflow options in with()", () => {
+      const updated = pt1.with({ hour: 1e10, minute: -1 });
+      expect([updated.hour, updated.minute]).toEqual([23, 0]);
+      expect(pt1.with({ second: 60 }, { overflow: "constrain" }).second).toBe(
+        59
+      );
+      expect(() => pt1.with({ hour: 24 }, { overflow: "reject" })).toThrow(
+        RangeError
+      );
+      expect(() => pt1.with({ hour: 1 }, { overflow: "invalid" })).toThrow(
+        RangeError
+      );
+      expect(() => pt1.with({ hour: 1 }, null)).toThrow(TypeError);
     });
   });
 

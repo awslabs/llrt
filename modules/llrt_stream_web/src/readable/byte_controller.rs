@@ -596,10 +596,9 @@ impl<'js> ReadableByteStreamController<'js> {
         let (buffer, byte_length, byte_offset) = chunk.get_array_buffer()?;
 
         // If ! IsDetachedBuffer(buffer) is true, throw a TypeError exception.
-        buffer.as_raw().ok_or(Exception::throw_type(
-            ctx,
-            "chunk's buffer is detached and so cannot be enqueued",
-        ))?;
+        buffer.as_raw().ok_or_else(|| {
+            Exception::throw_type(ctx, "chunk's buffer is detached and so cannot be enqueued")
+        })?;
 
         // Let transferredBuffer be ? TransferArrayBuffer(buffer).
         // (When `skip_transfer` is true, the caller guarantees that the

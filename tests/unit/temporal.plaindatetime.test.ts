@@ -32,6 +32,24 @@ describe("Temporal.PlainDateTime", () => {
       expect(later.day).toBe(2);
     });
 
+    it("respects overflow options in add() and subtract()", () => {
+      const january = Temporal.PlainDateTime.from("2019-01-31T12:00");
+      const march = Temporal.PlainDateTime.from("2019-03-31T12:00");
+      expect(january.add({ months: 1 }).day).toBe(28);
+      expect(march.subtract({ months: 1 }).day).toBe(28);
+      expect(() =>
+        january.add({ months: 1, hours: 24 }, { overflow: "reject" })
+      ).toThrow(RangeError);
+      expect(() =>
+        march.subtract({ months: 1 }, { overflow: "reject" })
+      ).toThrow(RangeError);
+
+      expect(() => pdt1.add({ hours: 1 }, { overflow: "invalid" })).toThrow(
+        RangeError
+      );
+      expect(() => pdt1.subtract({ hours: 1 }, null)).toThrow(TypeError);
+    });
+
     it("compare() method works for two PlainDateTime objects", () => {
       expect(Temporal.PlainDateTime.compare(pdt1, pdt2)).toBe(-1);
       expect(Temporal.PlainDateTime.compare(pdt2, pdt1)).toBe(1);

@@ -8,11 +8,14 @@ use rquickjs::{
 };
 
 use super::relative_to::RelativeTo;
+use super::CONVERT_ERROR;
 
 pub(crate) trait SpanExt {
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Span>;
     fn from_object_with_fields(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Span>;
+    fn date_part(self) -> Span;
     fn span_with(self, ctx: &Ctx<'_>, value: &Value<'_>) -> Result<Span>;
+    fn time_part(self) -> Span;
     fn into_span_compare(
         ctx: &Ctx<'_>,
         span: &Span,
@@ -29,12 +32,28 @@ impl SpanExt for Span {
         into_span(ctx, None, obj, true)
     }
 
+    fn date_part(self) -> Span {
+        Span::new()
+            .years(self.get_years())
+            .months(self.get_months())
+            .weeks(self.get_weeks())
+            .days(self.get_days())
+    }
+
     fn span_with(self, ctx: &Ctx<'_>, value: &Value<'_>) -> Result<Self> {
-        let obj = value
-            .as_object()
-            .or_throw_type(ctx, "Cannot convert value to object")?;
+        let obj = value.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
 
         into_span(ctx, Some(self), obj, false)
+    }
+
+    fn time_part(self) -> Span {
+        Span::new()
+            .hours(self.get_hours())
+            .minutes(self.get_minutes())
+            .seconds(self.get_seconds())
+            .milliseconds(self.get_milliseconds())
+            .microseconds(self.get_microseconds())
+            .nanoseconds(self.get_nanoseconds())
     }
 
     fn into_span_compare(

@@ -530,6 +530,27 @@ describe("fetch", () => {
     await expect(res.text()).rejects.toThrow();
   });
 
+  it("should not leave a pending exception after reading a body", async () => {
+    const res = await fetch(streamingUrl);
+    await res.text();
+
+    const mod = await import(
+      `${process.cwd()}/fixtures/primitive-handler.mjs`
+    );
+    expect(mod.handler()).toEqual("hello");
+  });
+
+  it("should not leave a pending exception after enqueueing a byte chunk", async () => {
+    const res = new Response(new Uint8Array([1, 2, 3]));
+    const reader = res.body.getReader();
+    await reader.read();
+
+    const mod = await import(
+      `${process.cwd()}/fixtures/throwing-handler.mjs`
+    );
+    expect(typeof mod.handler).toEqual("function");
+  });
+
   it("should clone response and read both bodies", async () => {
     const res = await fetch("data:text/plain,hello%20world");
     const cloned = res.clone();
@@ -703,5 +724,74 @@ describe("fetch", () => {
     });
     const blob = await res.blob();
     expect(await blob.text()).toEqual("blobby");
+  });
+});
+
+describe("fetch non-ascii header values", () => {
+  let headerServer: net.Server;
+  let headerUrl: string;
+
+  beforeAll((done) => {
+    // Echoes the x-test request header back as the response body.
+    headerServer = net.createServer((socket) => {
+      let requestData = "";
+      socket.on("error", () => {});
+      socket.on("data", (data) => {
+        requestData += data.toString();
+
+        if (!requestData.includes("\r\n\r\n")) return;
+        if (
+          requestData.toLowerCase().includes("transfer-encoding: chunked") &&
+          !requestData.includes("0\r\n\r\n")
+        ) {
+          return;
+        }
+
+        const value = requestData.match(/^x-test:\s*(.+)$/im)?.[1] ?? "";
+        const length = new TextEncoder().encode(value).length;
+        socket.write(
+          `HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ${length}\r\n\r\n${value}`
+        );
+        socket.end();
+      });
+    });
+
+    headerServer.listen(() => {
+      const { address, port } =
+        headerServer.address()! as any as net.AddressInfo;
+      const host = IS_WINDOWS ? "localhost" : address;
+      headerUrl = `http://${host}:${port}/`;
+      done();
+    });
+  });
+
+  afterAll(() => {
+    headerServer?.close();
+  });
+
+  it("should send non-ascii header values", async () => {
+    const res = await fetch(headerUrl, {
+      headers: { "x-test": "before-æøå-after" },
+    });
+
+    expect(await res.text()).toEqual("before-æøå-after");
+  });
+
+  it("should send non-ascii header values with a streaming body", async () => {
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("hello"));
+        controller.close();
+      },
+    });
+
+    const res = await fetch(headerUrl, {
+      method: "POST",
+      body: stream,
+      duplex: "half",
+      headers: { "x-test": "before-æøå-after" },
+    });
+
+    expect(await res.text()).toEqual("before-æøå-after");
   });
 });

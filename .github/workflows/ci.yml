@@ -16,14 +16,24 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_WARNINGS: deny
+      RUST_BACKTRACE: short
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          toolchain: stable
-          components: clippy, rustfmt
+          persist-credentials: false
+      - name: Setup Rust
+        run: |
+          rustup toolchain install stable --component clippy --component rustfmt --profile minimal --no-self-update
+          rustup override set stable
+          rustc --version --verbose
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -37,9 +47,17 @@ jobs:
     needs:
       - check
     runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_WARNINGS: deny
+      RUST_BACKTRACE: short
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Checkout WPT submodule
         run: git submodule update --init --checkout --depth 1 --force wpt
       - name: Setup Node.js
@@ -56,15 +74,24 @@ jobs:
           corepack enable
           yarn
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          toolchain: stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup override set stable
+          rustc --version --verbose
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
       - name: Run WPT
         run: make check-wpt
   size:
     needs:
       - check
     runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_WARNINGS: deny
+      RUST_BACKTRACE: short
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +105,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Checkout submodules
         run: git submodule update --init --checkout zstd
       - name: Setup Node.js
@@ -95,11 +124,14 @@ jobs:
           corepack enable
           yarn
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          toolchain: nightly-2026-08-26
-          target: ${{ matrix.target }}
-          components: rust-src
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install nightly-2026-08-26 --target "$RUST_TARGET" --component rust-src --profile minimal --allow-downgrade --no-self-update
+          rustup override set nightly-2026-08-26
+          rustc --version --verbose
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
       - name: Install cargo-zigbuild
         uses: taiki-e/install-action@v2
         with:
@@ -136,6 +168,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Download sizes
         uses: actions/download-artifact@v8
         with:
@@ -152,11 +186,14 @@ jobs:
           run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name size-baseline --dir baseline
       - name: Report
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ]; then
             python3 scripts/size-diff.py baseline current > size-table.md
             cat size-table.md >> "$GITHUB_STEP_SUMMARY"
-            echo "${{ github.event.pull_request.number }}" > pr.txt
+            echo "$PR_NUMBER" > pr.txt
           fi
       - name: Upload table
         if: github.event_name == 'pull_request'

@@ -10,6 +10,14 @@ repository = "https://github.com/awslabs/llrt"
 name = "llrt_temporal"
 path = "src/lib.rs"
 
+[features]
+default = []
+
+extended-icu = [
+  "jiff-icu",
+  "icu_calendar",
+]
+
 [dependencies]
 jiff = { version = "1", features = [
   "std",
@@ -21,3 +29,7 @@ jiff = { version = "1", features = [
 ], default-features = false }
 llrt_utils = { workspace = true, default-features = false }
 rquickjs = { version = "0.15", features = ["macro"], default-features = false }
+
+# optional
+jiff-icu = { version = "1", features = ["alloc"], default-features = false, optional = true }
+icu_calendar = { version = "2", features = ["compiled_data"], default-features = false, optional = true }

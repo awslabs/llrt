@@ -11,13 +11,14 @@ use rquickjs::{
     Class, Ctx, Exception, JsLifetime, Object, Result, Value,
 };
 
-use crate::utils::calendar::{split_calendar_annotation, Calendar};
 use crate::utils::date::fill_from_iter as fill_date_from_iter;
 use crate::utils::date_time::DateTimeExt;
 use crate::utils::date_time_round::DateTimeRoundOption;
-use crate::utils::parse_temporal_calendar;
+use crate::utils::span::SpanExt;
 use crate::utils::time::fill_from_iter as fill_time_from_iter;
+use crate::utils::{get_overflow, parse_temporal_calendar};
 
+use super::calendar::{split_calendar_annotation, Calendar, CalendarDateFields, CalendarOps};
 use super::duration::Duration;
 use super::extract_time;
 use super::plain_date::PlainDate;
@@ -38,13 +39,15 @@ impl PlainDateTime {
     #[qjs(constructor)]
     fn new<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> Result<Self> {
         let obj = Self::fill_object(&ctx, &args)?;
-        Self::from_object(&ctx, &obj)
+        let dt = DateTime::from_object(&ctx, &obj)?;
+        let ca = Calendar::from_object(&ctx, &obj)?;
+        Ok(Self { inner: dt, ca })
     }
 
     #[qjs(static)]
     fn compare(ctx: Ctx<'_>, datetime1: Value<'_>, datetime2: Value<'_>) -> Result<i8> {
-        let pdt1 = Self::from(ctx.clone(), datetime1)?;
-        let pdt2 = Self::from(ctx.clone(), datetime2)?;
+        let pdt1 = Self::from(ctx.clone(), datetime1, Opt(None))?;
+        let pdt2 = Self::from(ctx.clone(), datetime2, Opt(None))?;
         Ok(match pdt1.inner.cmp(&pdt2.inner) {
             Ordering::Less => -1,
             Ordering::Equal => 0,
@@ -53,12 +56,13 @@ impl PlainDateTime {
     }
 
     #[qjs(static)]
-    fn from(ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
+    fn from(ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         if let Some(obj) = info.as_object() {
             if let Some(cls) = Class::<Self>::from_object(obj) {
+                let _ = get_overflow(&ctx, options.0.as_ref())?;
                 return Ok(cls.borrow().clone());
             }
-            return Self::from_object(&ctx, obj);
+            return Self::from_object(&ctx, obj, options.0.as_ref());
         }
 
         let str = info
@@ -66,19 +70,27 @@ impl PlainDateTime {
             .and_then(|s| s.to_string().ok())
             .or_throw_type(&ctx, "Cannot convert value to string")?;
 
-        Self::from_str(&ctx, &str)
+        let datetime = Self::from_str(&ctx, &str)?;
+        let _ = get_overflow(&ctx, options.0.as_ref())?;
+        Ok(datetime)
     }
 
-    fn add(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
+    fn add(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
         let span = duration.into_inner();
-        let dt = self.inner.checked_add(span).or_throw_range(&ctx, "")?;
+        let overflow = get_overflow(&ctx, options.0.as_ref())?;
+        let date = self
+            .get_ops()
+            .date_add(&ctx, &self.inner.date(), span.date_part(), overflow)?;
+        let dt = DateTime::from_parts(date, self.inner.time())
+            .checked_add(span.time_part())
+            .or_throw_range(&ctx, "")?;
         let ca = self.ca.clone();
         Ok(Self { inner: dt, ca })
     }
 
     fn equals(&self, ctx: Ctx<'_>, other: Value<'_>) -> Result<bool> {
-        let other = Self::from(ctx, other)?;
+        let other = Self::from(ctx, other, Opt(None))?;
         Ok(self.inner == other.inner && self.ca == other.ca)
     }
 
@@ -94,10 +106,16 @@ impl PlainDateTime {
         Duration::new_object(self.inner - other.inner)
     }
 
-    fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
+    fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
         let span = duration.into_inner();
-        let dt = self.inner.checked_sub(span).or_throw_range(&ctx, "")?;
+        let overflow = get_overflow(&ctx, options.0.as_ref())?;
+        let date =
+            self.get_ops()
+                .date_subtract(&ctx, &self.inner.date(), span.date_part(), overflow)?;
+        let dt = DateTime::from_parts(date, self.inner.time())
+            .checked_sub(span.time_part())
+            .or_throw_range(&ctx, "")?;
         let ca = self.ca.clone();
         Ok(Self { inner: dt, ca })
     }
@@ -142,8 +160,10 @@ impl PlainDateTime {
         ))
     }
 
-    fn with(&self, ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
-        let dt = self.inner.date_time_with(&ctx, &info)?;
+    fn with(&self, ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
+        let dt = self
+            .inner
+            .date_time_with_calendar(&ctx, &info, &self.ca, options.0.as_ref())?;
         let ca = self.ca.clone();
         Ok(Self { inner: dt, ca })
     }
@@ -161,23 +181,43 @@ impl PlainDateTime {
     }
 
     #[qjs(get)]
-    fn day(&self) -> i8 {
-        self.inner.day()
+    fn day(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.day)
     }
 
     #[qjs(get)]
-    fn day_of_year(&self) -> i16 {
-        self.inner.day_of_year()
+    fn day_of_week(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.day_of_week)
     }
 
     #[qjs(get)]
-    fn days_in_month(&self) -> i8 {
-        self.inner.days_in_month()
+    fn day_of_year(&self, ctx: Ctx<'_>) -> Result<i16> {
+        Ok(self.get_date_fields(&ctx)?.day_of_year)
     }
 
     #[qjs(get)]
-    fn days_in_year(&self) -> i16 {
-        self.inner.days_in_year()
+    fn days_in_month(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.days_in_month)
+    }
+
+    #[qjs(get)]
+    fn days_in_week(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.days_in_week)
+    }
+
+    #[qjs(get)]
+    fn days_in_year(&self, ctx: Ctx<'_>) -> Result<i16> {
+        Ok(self.get_date_fields(&ctx)?.days_in_year)
+    }
+
+    #[qjs(get)]
+    fn era(&self, ctx: Ctx<'_>) -> Result<Option<String>> {
+        Ok(self.get_date_fields(&ctx)?.era)
+    }
+
+    #[qjs(get)]
+    fn era_year(&self, ctx: Ctx<'_>) -> Result<Option<i32>> {
+        Ok(self.get_date_fields(&ctx)?.era_year)
     }
 
     #[qjs(get)]
@@ -186,8 +226,8 @@ impl PlainDateTime {
     }
 
     #[qjs(get)]
-    fn in_leap_year(&self) -> bool {
-        self.inner.in_leap_year()
+    fn in_leap_year(&self, ctx: Ctx<'_>) -> Result<bool> {
+        Ok(self.get_date_fields(&ctx)?.in_leap_year)
     }
 
     #[qjs(get)]
@@ -206,8 +246,18 @@ impl PlainDateTime {
     }
 
     #[qjs(get)]
-    fn month(&self) -> i8 {
-        self.inner.month()
+    fn month(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.month)
+    }
+
+    #[qjs(get)]
+    fn month_code(&self) -> Result<String> {
+        Ok(self.get_ops().month_code(&self.inner.date()))
+    }
+
+    #[qjs(get)]
+    fn months_in_year(&self, ctx: Ctx<'_>) -> Result<i8> {
+        Ok(self.get_date_fields(&ctx)?.months_in_year)
     }
 
     #[qjs(get)]
@@ -221,8 +271,18 @@ impl PlainDateTime {
     }
 
     #[qjs(get)]
-    fn year(&self) -> i16 {
-        self.inner.year()
+    fn week_of_year(&self, ctx: Ctx<'_>) -> Result<Option<i8>> {
+        Ok(self.get_date_fields(&ctx)?.week_of_year)
+    }
+
+    #[qjs(get)]
+    fn year(&self, ctx: Ctx<'_>) -> Result<i32> {
+        Ok(self.get_date_fields(&ctx)?.year)
+    }
+
+    #[qjs(get)]
+    fn year_of_week(&self, ctx: Ctx<'_>) -> Result<Option<i16>> {
+        Ok(self.get_date_fields(&ctx)?.year_of_week)
     }
 
     #[qjs(prop, rename = PredefinedAtom::SymbolToStringTag, configurable)]
@@ -240,9 +300,9 @@ impl PlainDateTime {
         Ok(obj)
     }
 
-    fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Self> {
-        let dt = DateTime::from_object(ctx, obj)?;
+    fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>, options: Option<&Value<'_>>) -> Result<Self> {
         let ca = Calendar::from_object(ctx, obj)?;
+        let dt = DateTime::from_object_with_calendar(ctx, obj, &ca, options)?;
         Ok(Self { inner: dt, ca })
     }
 
@@ -265,5 +325,13 @@ impl PlainDateTime {
 
     pub(crate) fn new_object(dt: DateTime, ca: Calendar) -> Self {
         Self { inner: dt, ca }
+    }
+
+    fn get_ops(&self) -> &dyn CalendarOps {
+        self.ca.ops()
+    }
+
+    fn get_date_fields(&self, ctx: &Ctx<'_>) -> Result<CalendarDateFields> {
+        self.get_ops().fields(ctx, &self.inner.date())
     }
 }

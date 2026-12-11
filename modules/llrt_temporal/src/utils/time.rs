@@ -4,9 +4,18 @@ use jiff::civil::Time;
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Object, Result, Value};
 
+use crate::calendar::TimeFields;
+
+use super::{get_overflow, CONVERT_ERROR};
+
 pub(crate) trait TimeExt {
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Time>;
-    fn time_with(&self, ctx: &Ctx<'_>, value: &Value<'_>) -> Result<Time>;
+    fn time_with(
+        &self,
+        ctx: &Ctx<'_>,
+        value: &Value<'_>,
+        options: Option<&Value<'_>>,
+    ) -> Result<Time>;
 }
 
 impl TimeExt for Time {
@@ -14,12 +23,17 @@ impl TimeExt for Time {
         from_obj(ctx, obj)
     }
 
-    fn time_with(&self, ctx: &Ctx<'_>, value: &Value<'_>) -> Result<Self> {
-        let obj = value
-            .as_object()
-            .or_throw_type(ctx, "Cannot convert value to object")?;
+    fn time_with(
+        &self,
+        ctx: &Ctx<'_>,
+        value: &Value<'_>,
+        options: Option<&Value<'_>>,
+    ) -> Result<Self> {
+        let obj = value.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
 
-        into_time(ctx, self, obj)
+        let fields = TimeFields::read(ctx, obj)?;
+        let overflow = get_overflow(ctx, options)?;
+        fields.resolve(ctx, *self, overflow)
     }
 }
 
@@ -35,29 +49,6 @@ fn from_obj(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Time> {
 
     let time = Time::new(hour, minute, second, subsec_ns).or_throw_range(ctx, "")?;
     Ok(time)
-}
-
-fn into_time(ctx: &Ctx<'_>, time: &Time, obj: &Object<'_>) -> Result<Time> {
-    let mut time = time.with();
-    if let Ok(v) = obj.get::<_, i8>("hour") {
-        time = time.hour(v);
-    }
-    if let Ok(v) = obj.get::<_, i8>("minute") {
-        time = time.minute(v);
-    }
-    if let Ok(v) = obj.get::<_, i8>("second") {
-        time = time.second(v);
-    }
-    if let Ok(v) = obj.get::<_, i16>("millisecond") {
-        time = time.millisecond(v);
-    }
-    if let Ok(v) = obj.get::<_, i16>("microsecond") {
-        time = time.microsecond(v);
-    }
-    if let Ok(v) = obj.get::<_, i16>("nanosecond") {
-        time = time.nanosecond(v);
-    }
-    time.build().or_throw_range(ctx, "")
 }
 
 pub(crate) fn fill_from_iter<'js, I>(obj: &Object<'js>, iter: &mut I, calendar: bool) -> Result<()>

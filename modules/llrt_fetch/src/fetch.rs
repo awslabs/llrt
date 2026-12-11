@@ -267,7 +267,9 @@ async fn send_stream<'js>(
     if let Some(headers) = headers {
         for (header_name, value) in headers.iter() {
             detected_headers.insert(header_name);
-            req = req.header(header_name, value)
+            // Header values may contain opaque bytes, which `http` rejects in
+            // `&str` conversions, so pass the raw bytes.
+            req = req.header(header_name, value.as_bytes())
         }
     }
     apply_default_headers(&mut req, &detected_headers, decompress);
@@ -625,7 +627,9 @@ fn build_request<'js>(
             if !same_origin && is_cors_non_wildcard_request_header_name(header_name) {
                 continue;
             }
-            req = req.header(header_name, value)
+            // Header values may contain opaque bytes, which `http` rejects in
+            // `&str` conversions, so pass the raw bytes.
+            req = req.header(header_name, value.as_bytes())
         }
     }
 
