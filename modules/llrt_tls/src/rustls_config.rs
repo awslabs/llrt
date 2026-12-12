@@ -17,6 +17,8 @@ use crate::BuildClientConfigOptions;
 
 // Select the crypto provider based on feature flags
 #[cfg(feature = "tls-ring")]
+// ring is kept deliberately; the deprecation only notes missing post-quantum KX
+#[allow(deprecated)]
 fn get_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
