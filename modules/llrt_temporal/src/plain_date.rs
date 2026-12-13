@@ -16,6 +16,7 @@ use rquickjs::{
 };
 
 use crate::utils::date::{fill_from_iter, DateExt};
+use crate::utils::time_zone::parse_temporal_time_zone;
 use crate::utils::{get_overflow, parse_temporal_calendar};
 
 use super::calendar::{split_calendar_annotation, Calendar, CalendarDateFields, CalendarOps};
@@ -120,8 +121,12 @@ impl PlainDate {
 
     fn to_zoned_date_time(&self, ctx: Ctx<'_>, value: Value<'_>) -> Result<ZonedDateTime> {
         let (time, tz) = extract_time_and_timezone(&ctx, &value)?;
-        let dt = DateTime::from_parts(self.inner, time);
-        let zoned = dt.in_tz(&tz).or_throw_range(&ctx, "")?;
+        let tz = parse_temporal_time_zone(&ctx, Some(&tz))?;
+        let zoned = match time {
+            Some(time) => DateTime::from_parts(self.inner, time).to_zoned_datetime(tz),
+            None => self.inner.to_zoned_datetime(tz),
+        }
+        .or_throw_range(&ctx, "")?;
         let ca = self.ca.clone();
         Ok(ZonedDateTime::new_object(zoned, ca))
     }

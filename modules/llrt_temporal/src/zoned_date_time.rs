@@ -15,7 +15,7 @@ use rquickjs::{
 };
 
 use crate::utils::span::SpanExt;
-use crate::utils::time_zone::{parse_temporal_time_zone, start_of_day};
+use crate::utils::time_zone::parse_temporal_time_zone;
 use crate::utils::zoned::ZonedExt;
 use crate::utils::zoned_difference::ZonedDifferenceExt;
 use crate::utils::zoned_round::ZonedRoundOption;
@@ -409,7 +409,10 @@ impl ZonedDateTime {
         let offset_conflict = get_offset_conflict(ctx, options, OffsetConflict::Reject)?;
         let _ = get_overflow(ctx, options)?;
         let zoned = if pieces.time().is_none() {
-            start_of_day(ctx, pieces.date(), tz)?
+            pieces
+                .date()
+                .to_zoned_datetime(tz)
+                .or_throw_range(ctx, "")?
         } else {
             DateTimeParser::new()
                 .disambiguation(disambiguation)
