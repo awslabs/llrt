@@ -1925,10 +1925,10 @@ mod tests {
                         const describe = (options) => {
                             try {
                                 new Agent(options);
-                                return ["no error"];
+                                return "no error";
                             } catch (e) {
                                 const stack = Array.isArray(e.opensslErrorStack);
-                                return [e.name, e.message, e.code, e.library, e.reason, stack].map(String);
+                                return [e.name, e.code, e.library, e.reason, stack, e.message].map(String).join("|");
                             }
                         };
 
@@ -1956,71 +1956,40 @@ mod tests {
                 .await
                 .unwrap();
 
-                let result = call_test::<Vec<Vec<String>>, _>(
+                let result = call_test::<Vec<String>, _>(
                     &ctx,
                     &module,
                     (cert, key, encrypted_key, traditional_key),
                 )
                 .await;
 
-                let row = |cols: &[&str]| cols.iter().map(|c| c.to_string()).collect::<Vec<_>>();
-                let type_error = |received: &str| {
-                    row(&[
-                        "TypeError",
-                        &format!(
-                            "The \"options.passphrase\" property must be of type string. \
-                             Received {received}"
-                        ),
-                        "ERR_INVALID_ARG_TYPE",
-                        "undefined",
-                        "undefined",
-                        "false",
-                    ])
-                };
                 let openssl = cfg!(feature = "tls-openssl");
-                let bad_decrypt = [
-                    "Error",
-                    "error:1C800064:Provider routines::bad decrypt",
-                    "ERR_OSSL_BAD_DECRYPT",
-                    "Provider routines",
-                    "bad decrypt",
-                    if openssl { "true" } else { "false" },
-                ];
+                let bad_decrypt = format!(
+                    "Error|ERR_OSSL_BAD_DECRYPT|Provider routines|bad decrypt|{openssl}|\
+                     error:1C800064:Provider routines::bad decrypt"
+                );
                 let traditional = if openssl {
-                    bad_decrypt
+                    bad_decrypt.clone()
                 } else {
-                    [
-                        "Error",
-                        UNSUPPORTED_KEY_ERROR,
-                        "undefined",
-                        "undefined",
-                        "undefined",
-                        "false",
-                    ]
+                    format!("Error|undefined|undefined|undefined|false|{UNSUPPORTED_KEY_ERROR}")
                 };
-                let too_long = [
-                    "Error",
-                    "error:07880109:common libcrypto routines::interrupted or cancelled",
-                    "ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED",
-                    "common libcrypto routines",
-                    "interrupted or cancelled",
-                    "false",
+                let expected: [&str; 15] = [
+                    r#"TypeError|ERR_INVALID_ARG_TYPE|undefined|undefined|false|The "options.passphrase" property must be of type string. Received type number (5)"#,
+                    r#"TypeError|ERR_INVALID_ARG_TYPE|undefined|undefined|false|The "options.passphrase" property must be of type string. Received type number (-0)"#,
+                    r#"TypeError|ERR_INVALID_ARG_TYPE|undefined|undefined|false|The "options.passphrase" property must be of type string. Received type boolean (true)"#,
+                    r#"TypeError|ERR_INVALID_ARG_TYPE|undefined|undefined|false|The "options.passphrase" property must be of type string. Received type symbol (Symbol(x))"#,
+                    r#"TypeError|ERR_INVALID_ARG_TYPE|undefined|undefined|false|The "options.passphrase" property must be of type string. Received function f"#,
+                    r#"TypeError|ERR_INVALID_ARG_TYPE|undefined|undefined|false|The "options.passphrase" property must be of type string. Received an instance of Uint8Array"#,
+                    r#"TypeError|ERR_INVALID_ARG_TYPE|undefined|undefined|false|The "options.passphrase" property must be of type string. Received [Object: null prototype] {}"#,
+                    "no error",
+                    "no error",
+                    "no error",
+                    "no error",
+                    &bad_decrypt,
+                    &bad_decrypt,
+                    &traditional,
+                    "Error|ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED|common libcrypto routines|interrupted or cancelled|false|error:07880109:common libcrypto routines::interrupted or cancelled",
                 ];
-                let invalid_passphrases = [
-                    "type number (5)",
-                    "type number (-0)",
-                    "type boolean (true)",
-                    "type symbol (Symbol(x))",
-                    "function f",
-                    "an instance of Uint8Array",
-                    "[Object: null prototype] {}",
-                ];
-                let expected: Vec<_> = invalid_passphrases
-                    .into_iter()
-                    .map(type_error)
-                    .chain(std::iter::repeat_n(row(&["no error"]), 4))
-                    .chain([&bad_decrypt, &bad_decrypt, &traditional, &too_long].map(|r| row(r)))
-                    .collect();
                 assert_eq!(result, expected);
             })
         })
