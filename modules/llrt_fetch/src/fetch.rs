@@ -2006,23 +2006,21 @@ mod tests {
                     "interrupted or cancelled",
                     "false",
                 ];
-                let expected = vec![
-                    type_error("type number (5)"),
-                    type_error("type number (-0)"),
-                    type_error("type boolean (true)"),
-                    type_error("type symbol (Symbol(x))"),
-                    type_error("function f"),
-                    type_error("an instance of Uint8Array"),
-                    type_error("[Object: null prototype] {}"),
-                    row(&["no error"]),
-                    row(&["no error"]),
-                    row(&["no error"]),
-                    row(&["no error"]),
-                    row(&bad_decrypt),
-                    row(&bad_decrypt),
-                    row(&traditional),
-                    row(&too_long),
+                let invalid_passphrases = [
+                    "type number (5)",
+                    "type number (-0)",
+                    "type boolean (true)",
+                    "type symbol (Symbol(x))",
+                    "function f",
+                    "an instance of Uint8Array",
+                    "[Object: null prototype] {}",
                 ];
+                let expected: Vec<_> = invalid_passphrases
+                    .into_iter()
+                    .map(type_error)
+                    .chain(std::iter::repeat_n(row(&["no error"]), 4))
+                    .chain([&bad_decrypt, &bad_decrypt, &traditional, &too_long].map(|r| row(r)))
+                    .collect();
                 assert_eq!(result, expected);
             })
         })
