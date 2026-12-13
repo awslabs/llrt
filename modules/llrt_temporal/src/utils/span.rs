@@ -7,7 +7,8 @@ use rquickjs::{
     Ctx, Exception, FromJs, Object, Result, Value,
 };
 
-use super::relative_to::RelativeTo;
+use crate::relative_to::RelativeTo;
+
 use super::CONVERT_ERROR;
 
 pub(crate) trait SpanExt {

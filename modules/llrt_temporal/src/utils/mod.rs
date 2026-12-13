@@ -3,7 +3,6 @@
 pub mod date;
 pub mod date_time;
 pub mod date_time_round;
-pub mod relative_to;
 pub mod span;
 pub mod span_round;
 pub mod span_total;
@@ -17,7 +16,10 @@ pub mod zoned_round;
 
 use std::str::FromStr;
 
-use jiff::{RoundMode, Unit};
+use jiff::{
+    tz::{Disambiguation, OffsetConflict},
+    RoundMode, Unit,
+};
 use llrt_utils::result::ResultExt;
 use rquickjs::{prelude::Coerced, Ctx, Exception, FromJs, Result, Value};
 
@@ -31,19 +33,55 @@ pub(crate) enum Overflow {
     Reject,
 }
 
-pub(crate) fn get_overflow(ctx: &Ctx<'_>, options: Option<&Value<'_>>) -> Result<Overflow> {
+fn get_string_option(
+    ctx: &Ctx<'_>,
+    options: Option<&Value<'_>>,
+    name: &str,
+) -> Result<Option<String>> {
     let Some(options) = options.filter(|value| !value.is_undefined()) else {
-        return Ok(Overflow::Constrain);
+        return Ok(None);
     };
     let obj = options.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
-    let value = obj.get::<_, Value>("overflow")?;
+    let value = obj.get::<_, Value>(name)?;
     if value.is_undefined() {
-        return Ok(Overflow::Constrain);
+        return Ok(None);
     }
-    match Coerced::<String>::from_js(obj.ctx(), value)?.0.as_str() {
-        "constrain" => Ok(Overflow::Constrain),
-        "reject" => Ok(Overflow::Reject),
+    Ok(Some(Coerced::<String>::from_js(obj.ctx(), value)?.0))
+}
+
+pub(crate) fn get_overflow(ctx: &Ctx<'_>, options: Option<&Value<'_>>) -> Result<Overflow> {
+    match get_string_option(ctx, options, "overflow")?.as_deref() {
+        None | Some("constrain") => Ok(Overflow::Constrain),
+        Some("reject") => Ok(Overflow::Reject),
         _ => Err(Exception::throw_range(ctx, "Invalid overflow option")),
+    }
+}
+
+pub(crate) fn get_disambiguation(
+    ctx: &Ctx<'_>,
+    options: Option<&Value<'_>>,
+) -> Result<Disambiguation> {
+    match get_string_option(ctx, options, "disambiguation")?.as_deref() {
+        None | Some("compatible") => Ok(Disambiguation::Compatible),
+        Some("earlier") => Ok(Disambiguation::Earlier),
+        Some("later") => Ok(Disambiguation::Later),
+        Some("reject") => Ok(Disambiguation::Reject),
+        _ => Err(Exception::throw_range(ctx, "Invalid disambiguation option")),
+    }
+}
+
+pub(crate) fn get_offset_conflict(
+    ctx: &Ctx<'_>,
+    options: Option<&Value<'_>>,
+    default: OffsetConflict,
+) -> Result<OffsetConflict> {
+    match get_string_option(ctx, options, "offset")?.as_deref() {
+        None => Ok(default),
+        Some("prefer") => Ok(OffsetConflict::PreferOffset),
+        Some("ignore") => Ok(OffsetConflict::AlwaysTimeZone),
+        Some("use") => Ok(OffsetConflict::AlwaysOffset),
+        Some("reject") => Ok(OffsetConflict::Reject),
+        _ => Err(Exception::throw_range(ctx, "Invalid offset option")),
     }
 }
 

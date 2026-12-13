@@ -1,6 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-use jiff::{tz::OffsetConflict, ZonedDateTime as Zoned};
+use jiff::{
+    tz::{Disambiguation, OffsetConflict},
+    ZonedDateTime as Zoned,
+};
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Object, Result, Value};
 
@@ -8,7 +11,7 @@ use crate::calendar::{Calendar, FieldSet, PreparedFields};
 
 use super::date_time::{date_time_from_fields, date_time_with_fields};
 use super::time_zone::{parse_temporal_offset, parse_temporal_time_zone};
-use super::{get_overflow, Overflow, CONVERT_ERROR};
+use super::{get_disambiguation, get_offset_conflict, get_overflow, Overflow, CONVERT_ERROR};
 
 pub(crate) trait ZonedExt {
     fn from_object_with_calendar(
@@ -34,8 +37,17 @@ impl ZonedExt for Zoned {
         options: Option<&Value<'_>>,
     ) -> Result<Self> {
         let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Zoned, false)?;
+        let disambiguation = get_disambiguation(ctx, options)?;
+        let offset_conflict = get_offset_conflict(ctx, options, OffsetConflict::Reject)?;
         let overflow = get_overflow(ctx, options)?;
-        from_fields(ctx, &fields, calendar, overflow)
+        from_fields(
+            ctx,
+            &fields,
+            calendar,
+            disambiguation,
+            offset_conflict,
+            overflow,
+        )
     }
 
     fn zoned_with_calendar(
@@ -47,6 +59,8 @@ impl ZonedExt for Zoned {
     ) -> Result<Self> {
         let obj = value.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
         let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::ZonedWith, true)?;
+        let disambiguation = get_disambiguation(ctx, options)?;
+        let offset_conflict = get_offset_conflict(ctx, options, OffsetConflict::PreferOffset)?;
         let overflow = get_overflow(ctx, options)?;
         let datetime = date_time_with_fields(ctx, &self.datetime(), &fields, calendar, overflow)?;
         let date = datetime.date();
@@ -61,7 +75,9 @@ impl ZonedExt for Zoned {
             .second(time.second())
             .millisecond(time.millisecond())
             .microsecond(time.microsecond())
-            .nanosecond(time.nanosecond());
+            .nanosecond(time.nanosecond())
+            .disambiguation(disambiguation)
+            .offset_conflict(offset_conflict);
         if let Some(offset) = fields.offset.as_ref() {
             let offset = parse_temporal_offset(offset, true)
                 .or_throw_range(ctx, "Invalid or rounded offset in property bag")?;
@@ -71,10 +87,12 @@ impl ZonedExt for Zoned {
     }
 }
 
-pub(super) fn from_fields(
+pub(crate) fn from_fields(
     ctx: &Ctx<'_>,
     fields: &PreparedFields,
     calendar: &Calendar,
+    disambiguation: Disambiguation,
+    offset_conflict: OffsetConflict,
     overflow: Overflow,
 ) -> Result<Zoned> {
     let dt = date_time_from_fields(ctx, fields, calendar, overflow)?;
@@ -82,10 +100,12 @@ pub(super) fn from_fields(
     if let Some(offset) = fields.offset.as_ref() {
         let offset = parse_temporal_offset(offset, true)
             .or_throw_range(ctx, "Invalid or rounded offset in property bag")?;
-        return OffsetConflict::Reject
+        return offset_conflict
             .resolve(dt, offset, tz)
-            .and_then(|result| result.unambiguous())
+            .and_then(|result| result.disambiguate(disambiguation))
             .or_throw_range(ctx, "");
     }
-    dt.to_zoned_datetime(tz).or_throw_range(ctx, "")
+    tz.into_ambiguous_zoned_datetime(dt)
+        .disambiguate(disambiguation)
+        .or_throw_range(ctx, "")
 }

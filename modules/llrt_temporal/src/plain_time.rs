@@ -49,17 +49,6 @@ impl PlainTime {
     #[qjs(static)]
     fn from(ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
         if let Some(obj) = info.as_object() {
-            if let Some(cls) = Class::<Self>::from_object(obj) {
-                return Ok(cls.borrow().clone());
-            }
-            if let Some(cls) = Class::<PlainDateTime>::from_object(obj) {
-                let pdt = cls.borrow().clone();
-                return Ok(pdt.to_plain_time());
-            }
-            if let Some(cls) = Class::<ZonedDateTime>::from_object(obj) {
-                let zdt = cls.borrow().clone();
-                return Ok(zdt.to_plain_time());
-            }
             return Self::from_object(&ctx, obj);
         }
 
@@ -172,6 +161,17 @@ impl PlainTime {
     }
 
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Self> {
+        if let Some(cls) = Class::<Self>::from_object(obj) {
+            return Ok(cls.borrow().clone());
+        }
+        if let Some(cls) = Class::<PlainDateTime>::from_object(obj) {
+            let pdt = cls.borrow().clone();
+            return Ok(pdt.to_plain_time());
+        }
+        if let Some(cls) = Class::<ZonedDateTime>::from_object(obj) {
+            let zdt = cls.borrow().clone();
+            return Ok(zdt.to_plain_time());
+        }
         let time = Time::from_object(ctx, obj)?;
         Ok(Self { inner: time })
     }

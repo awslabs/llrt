@@ -233,6 +233,19 @@ describe("Gregorian calendar", () => {
     ).toThrow(conversionError);
   });
 
+  it("checks required fields before resolving conflicting era fields", () => {
+    for (const fields of [
+      { calendar, era: "invalid", eraYear: 2020, day: 1 },
+      { calendar, year: 2020, era: "ce", eraYear: 2021, month: 1 },
+    ]) {
+      expect(() => Temporal.PlainDate.from(fields)).toThrow(TypeError);
+      expect(() => Temporal.PlainDateTime.from(fields)).toThrow(TypeError);
+      expect(() =>
+        Temporal.ZonedDateTime.from({ ...fields, timeZone: "UTC" })
+      ).toThrow(TypeError);
+    }
+  });
+
   it("uses eraYear when resolving Gregorian relativeTo property bags", () => {
     const oneYear = new Temporal.Duration(1);
     const relativeTo = (eraYear: number) => ({

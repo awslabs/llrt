@@ -17,14 +17,8 @@ pub(crate) struct GregorianCalendar;
 
 impl DateFields {
     fn resolve_gregorian(&self, ctx: &Ctx<'_>, org: Option<&Date>, opt: Overflow) -> Result<Date> {
-        let era_year = match (self.era.as_deref(), self.era_year) {
-            (Some(era), Some(year)) => Some(match era {
-                "ce" | "ad" => year,
-                "bce" | "bc" => 1_i32
-                    .checked_sub(year)
-                    .or_throw_range(ctx, ERA_YEAR_OUT_OF_RANGE)?,
-                _ => return Err(Exception::throw_range(ctx, "Invalid Gregorian era")),
-            }),
+        let era_fields = match (self.era.as_deref(), self.era_year) {
+            (Some(era), Some(year)) => Some((era, year)),
             (None, None) => None,
             _ => {
                 return Err(Exception::throw_type(
@@ -32,6 +26,27 @@ impl DateFields {
                     "era and eraYear must be provided together",
                 ))
             },
+        };
+        if org.is_none() {
+            if self.year.is_none() && era_fields.is_none() {
+                return Err(Exception::throw_type(ctx, MISSING_YEAR_OR_ERA_AND_ERA_YEAR));
+            }
+            if self.month.is_none() && self.month_code.is_none() {
+                return Err(Exception::throw_type(ctx, MISSING_MONTH_OR_MONTH_CODE));
+            }
+            if self.day.is_none() {
+                return Err(Exception::throw_type(ctx, MISSING_DAY));
+            }
+        }
+        let era_year = match era_fields {
+            Some((era, year)) => Some(match era {
+                "ce" | "ad" => year,
+                "bce" | "bc" => 1_i32
+                    .checked_sub(year)
+                    .or_throw_range(ctx, ERA_YEAR_OUT_OF_RANGE)?,
+                _ => return Err(Exception::throw_range(ctx, "Invalid Gregorian era")),
+            }),
+            None => None,
         };
         if self.year.is_some() && era_year.is_some() && self.year != era_year {
             return Err(Exception::throw_range(ctx, "year and eraYear disagree"));

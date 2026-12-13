@@ -16,6 +16,7 @@ use rquickjs::{
 };
 
 use crate::utils::date::{fill_from_iter, DateExt};
+use crate::utils::time_zone::parse_temporal_time_zone;
 use crate::utils::{get_overflow, parse_temporal_calendar};
 
 use super::calendar::{split_calendar_annotation, Calendar, CalendarDateFields, CalendarOps};
@@ -57,20 +58,6 @@ impl PlainDate {
     #[qjs(static)]
     fn from(ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         if let Some(obj) = info.as_object() {
-            if let Some(cls) = Class::<Self>::from_object(obj) {
-                let _ = get_overflow(&ctx, options.0.as_ref())?;
-                return Ok(cls.borrow().clone());
-            }
-            if let Some(cls) = Class::<PlainDateTime>::from_object(obj) {
-                let _ = get_overflow(&ctx, options.0.as_ref())?;
-                let pdt = cls.borrow().clone();
-                return Ok(pdt.to_plain_date());
-            }
-            if let Some(cls) = Class::<ZonedDateTime>::from_object(obj) {
-                let _ = get_overflow(&ctx, options.0.as_ref())?;
-                let zdt = cls.borrow().clone();
-                return Ok(zdt.to_plain_date());
-            }
             return Self::from_object(&ctx, obj, options.0.as_ref());
         }
 
@@ -79,9 +66,7 @@ impl PlainDate {
             .and_then(|s| s.to_string().ok())
             .or_throw_type(&ctx, "Cannot convert value to string")?;
 
-        let date = Self::from_str(&ctx, &str)?;
-        let _ = get_overflow(&ctx, options.0.as_ref())?;
-        Ok(date)
+        Self::from_str(&ctx, &str, options.0.as_ref())
     }
 
     fn add(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
@@ -136,8 +121,12 @@ impl PlainDate {
 
     fn to_zoned_date_time(&self, ctx: Ctx<'_>, value: Value<'_>) -> Result<ZonedDateTime> {
         let (time, tz) = extract_time_and_timezone(&ctx, &value)?;
-        let dt = DateTime::from_parts(self.inner, time);
-        let zoned = dt.in_tz(&tz).or_throw_range(&ctx, "")?;
+        let tz = parse_temporal_time_zone(&ctx, Some(&tz))?;
+        let zoned = match time {
+            Some(time) => DateTime::from_parts(self.inner, time).to_zoned_datetime(tz),
+            None => self.inner.to_zoned_datetime(tz),
+        }
+        .or_throw_range(&ctx, "")?;
         let ca = self.ca.clone();
         Ok(ZonedDateTime::new_object(zoned, ca))
     }
@@ -258,15 +247,30 @@ impl PlainDate {
     }
 
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>, options: Option<&Value<'_>>) -> Result<Self> {
+        if let Some(cls) = Class::<Self>::from_object(obj) {
+            let _ = get_overflow(ctx, options)?;
+            return Ok(cls.borrow().clone());
+        }
+        if let Some(cls) = Class::<PlainDateTime>::from_object(obj) {
+            let _ = get_overflow(ctx, options)?;
+            let pdt = cls.borrow().clone();
+            return Ok(pdt.to_plain_date());
+        }
+        if let Some(cls) = Class::<ZonedDateTime>::from_object(obj) {
+            let _ = get_overflow(ctx, options)?;
+            let zdt = cls.borrow().clone();
+            return Ok(zdt.to_plain_date());
+        }
         let ca = Calendar::from_object(ctx, obj)?;
         let date = Date::from_object_with_calendar(ctx, obj, &ca, options)?;
         Ok(Self { inner: date, ca })
     }
 
-    pub(crate) fn from_str(ctx: &Ctx<'_>, str: &str) -> Result<Self> {
+    pub(crate) fn from_str(ctx: &Ctx<'_>, str: &str, options: Option<&Value<'_>>) -> Result<Self> {
         let (str, ca) = split_calendar_annotation(str);
         let ca = parse_temporal_calendar(ctx, ca)?;
         let date = Date::from_str(&str).or_throw_range(ctx, "")?;
+        let _ = get_overflow(ctx, options)?;
         Ok(Self { inner: date, ca })
     }
 

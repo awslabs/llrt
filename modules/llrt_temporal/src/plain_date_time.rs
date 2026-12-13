@@ -58,10 +58,6 @@ impl PlainDateTime {
     #[qjs(static)]
     fn from(ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         if let Some(obj) = info.as_object() {
-            if let Some(cls) = Class::<Self>::from_object(obj) {
-                let _ = get_overflow(&ctx, options.0.as_ref())?;
-                return Ok(cls.borrow().clone());
-            }
             return Self::from_object(&ctx, obj, options.0.as_ref());
         }
 
@@ -70,9 +66,7 @@ impl PlainDateTime {
             .and_then(|s| s.to_string().ok())
             .or_throw_type(&ctx, "Cannot convert value to string")?;
 
-        let datetime = Self::from_str(&ctx, &str)?;
-        let _ = get_overflow(&ctx, options.0.as_ref())?;
-        Ok(datetime)
+        Self::from_str(&ctx, &str, options.0.as_ref())
     }
 
     fn add(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
@@ -301,15 +295,20 @@ impl PlainDateTime {
     }
 
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>, options: Option<&Value<'_>>) -> Result<Self> {
+        if let Some(cls) = Class::<Self>::from_object(obj) {
+            let _ = get_overflow(ctx, options)?;
+            return Ok(cls.borrow().clone());
+        }
         let ca = Calendar::from_object(ctx, obj)?;
         let dt = DateTime::from_object_with_calendar(ctx, obj, &ca, options)?;
         Ok(Self { inner: dt, ca })
     }
 
-    fn from_str(ctx: &Ctx<'_>, str: &str) -> Result<Self> {
+    fn from_str(ctx: &Ctx<'_>, str: &str, options: Option<&Value<'_>>) -> Result<Self> {
         let (str, ca) = split_calendar_annotation(str);
         let ca = parse_temporal_calendar(ctx, ca)?;
         let dt = DateTime::from_str(&str).or_throw_range(ctx, "")?;
+        let _ = get_overflow(ctx, options)?;
         Ok(Self { inner: dt, ca })
     }
 

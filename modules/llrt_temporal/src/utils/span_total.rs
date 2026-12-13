@@ -4,8 +4,9 @@ use jiff::{SpanTotal, Unit};
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Result, Value};
 
+use crate::relative_to::RelativeTo;
+
 use super::get_duration_unit;
-use super::relative_to::RelativeTo;
 
 pub(crate) trait SpanTotalExt {
     fn from_value(

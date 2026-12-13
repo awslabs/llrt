@@ -7,6 +7,7 @@ mod now;
 mod plain_date;
 mod plain_date_time;
 mod plain_time;
+mod relative_to;
 mod utils;
 mod zoned_date_time;
 
@@ -74,8 +75,11 @@ pub(crate) fn extract_time(ctx: &Ctx<'_>, val: &Option<Value<'_>>) -> Result<Tim
     Ok(tm)
 }
 
-pub(crate) fn extract_time_and_timezone(ctx: &Ctx<'_>, val: &Value<'_>) -> Result<(Time, String)> {
-    let (mut tm, mut tz) = (Time::MIN, None);
+pub(crate) fn extract_time_and_timezone(
+    ctx: &Ctx<'_>,
+    val: &Value<'_>,
+) -> Result<(Option<Time>, String)> {
+    let (mut tm, mut tz) = (None, None);
 
     if let Some(str) = val.as_string() {
         if let Ok(v) = str.to_string() {
@@ -83,9 +87,9 @@ pub(crate) fn extract_time_and_timezone(ctx: &Ctx<'_>, val: &Value<'_>) -> Resul
         }
     } else if let Some(obj) = val.as_object() {
         if let Ok(v) = obj.get::<_, String>("plainTime") {
-            tm = Time::from_str(&v).or_throw_range(ctx, "")?;
+            tm = Some(Time::from_str(&v).or_throw_range(ctx, "")?);
         } else if let Ok(v) = obj.get::<_, PlainTime>("plainTime") {
-            tm = v.into_inner();
+            tm = Some(v.into_inner());
         }
 
         if let Ok(v) = obj.get::<_, String>("timeZone") {

@@ -1,10 +1,12 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-use std::{cmp::Ordering, str::FromStr};
+use std::cmp::Ordering;
 
 use jiff::{
-    civil::Date, tz::TimeZone, Timestamp, ZonedDateTime as Zoned,
-    ZonedDateTimeDifference as ZonedDifference,
+    civil::Date,
+    fmt::temporal::DateTimeParser,
+    tz::{OffsetConflict, TimeZone},
+    Timestamp, ZonedDateTime as Zoned, ZonedDateTimeDifference as ZonedDifference,
 };
 use llrt_utils::result::ResultExt;
 use rquickjs::{
@@ -17,7 +19,9 @@ use crate::utils::time_zone::parse_temporal_time_zone;
 use crate::utils::zoned::ZonedExt;
 use crate::utils::zoned_difference::ZonedDifferenceExt;
 use crate::utils::zoned_round::ZonedRoundOption;
-use crate::utils::{get_overflow, parse_temporal_calendar};
+use crate::utils::{
+    get_disambiguation, get_offset_conflict, get_overflow, parse_temporal_calendar,
+};
 
 use super::calendar::{split_calendar_annotation, Calendar, CalendarDateFields, CalendarOps};
 use super::duration::Duration;
@@ -57,10 +61,6 @@ impl ZonedDateTime {
     #[qjs(static)]
     fn from(ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         if let Some(obj) = info.as_object() {
-            if let Some(cls) = Class::<Self>::from_object(obj) {
-                let _ = get_overflow(&ctx, options.0.as_ref())?;
-                return Ok(cls.borrow().clone());
-            }
             return Self::from_object(&ctx, obj, options.0.as_ref());
         }
 
@@ -69,9 +69,7 @@ impl ZonedDateTime {
             .and_then(|s| s.to_string().ok())
             .or_throw_type(&ctx, "Cannot convert value to string")?;
 
-        let zoned = Self::from_str(&ctx, &str)?;
-        let _ = get_overflow(&ctx, options.0.as_ref())?;
-        Ok(zoned)
+        Self::from_str(&ctx, &str, options.0.as_ref())
     }
 
     fn add(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
@@ -383,6 +381,12 @@ impl ZonedDateTime {
     }
 
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>, options: Option<&Value<'_>>) -> Result<Self> {
+        if let Some(cls) = Class::<Self>::from_object(obj) {
+            let _ = get_disambiguation(ctx, options)?;
+            let _ = get_offset_conflict(ctx, options, OffsetConflict::Reject)?;
+            let _ = get_overflow(ctx, options)?;
+            return Ok(cls.borrow().clone());
+        }
         let ca = Calendar::from_object(ctx, obj)?;
         let zoned = Zoned::from_object_with_calendar(ctx, obj, &ca, options)?;
         Ok(Self { inner: zoned, ca })
@@ -393,10 +397,29 @@ impl ZonedDateTime {
         Ok(Self { inner: zoned, ca })
     }
 
-    pub(crate) fn from_str(ctx: &Ctx<'_>, str: &str) -> Result<Self> {
+    pub(crate) fn from_str(ctx: &Ctx<'_>, str: &str, options: Option<&Value<'_>>) -> Result<Self> {
         let (str, ca) = split_calendar_annotation(str);
         let ca = parse_temporal_calendar(ctx, ca)?;
-        let zoned = Zoned::from_str(&str).or_throw_range(ctx, "")?;
+        let pieces = DateTimeParser::new()
+            .parse_pieces(&str)
+            .or_throw_range(ctx, "")?;
+        let tz = pieces.to_time_zone().or_throw_range(ctx, "")?;
+        let tz = tz.or_throw_range(ctx, "Cannot parse into a TimeZone")?;
+        let disambiguation = get_disambiguation(ctx, options)?;
+        let offset_conflict = get_offset_conflict(ctx, options, OffsetConflict::Reject)?;
+        let _ = get_overflow(ctx, options)?;
+        let zoned = if pieces.time().is_none() {
+            pieces
+                .date()
+                .to_zoned_datetime(tz)
+                .or_throw_range(ctx, "")?
+        } else {
+            DateTimeParser::new()
+                .disambiguation(disambiguation)
+                .offset_conflict(offset_conflict)
+                .parse_zoned_datetime(&str)
+                .or_throw_range(ctx, "")?
+        };
         Ok(Self { inner: zoned, ca })
     }
 
