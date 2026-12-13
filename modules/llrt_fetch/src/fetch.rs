@@ -1963,22 +1963,20 @@ mod tests {
                 )
                 .await;
 
-                macro_rules! type_error {
-                    ($received:literal) => {
-                        &[
-                            "TypeError",
-                            concat!(
-                                "The \"options.passphrase\" property must be of type string. \
-                                 Received ",
-                                $received
-                            ),
-                            "ERR_INVALID_ARG_TYPE",
-                            "undefined",
-                            "undefined",
-                            "false",
-                        ]
-                    };
-                }
+                let row = |cols: &[&str]| cols.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+                let type_error = |received: &str| {
+                    row(&[
+                        "TypeError",
+                        &format!(
+                            "The \"options.passphrase\" property must be of type string. \
+                             Received {received}"
+                        ),
+                        "ERR_INVALID_ARG_TYPE",
+                        "undefined",
+                        "undefined",
+                        "false",
+                    ])
+                };
                 let openssl = cfg!(feature = "tls-openssl");
                 let bad_decrypt = [
                     "Error",
@@ -2008,22 +2006,22 @@ mod tests {
                     "interrupted or cancelled",
                     "false",
                 ];
-                let expected: [&[&str]; 15] = [
-                    type_error!("type number (5)"),
-                    type_error!("type number (-0)"),
-                    type_error!("type boolean (true)"),
-                    type_error!("type symbol (Symbol(x))"),
-                    type_error!("function f"),
-                    type_error!("an instance of Uint8Array"),
-                    type_error!("[Object: null prototype] {}"),
-                    &["no error"],
-                    &["no error"],
-                    &["no error"],
-                    &["no error"],
-                    &bad_decrypt,
-                    &bad_decrypt,
-                    &traditional,
-                    &too_long,
+                let expected = vec![
+                    type_error("type number (5)"),
+                    type_error("type number (-0)"),
+                    type_error("type boolean (true)"),
+                    type_error("type symbol (Symbol(x))"),
+                    type_error("function f"),
+                    type_error("an instance of Uint8Array"),
+                    type_error("[Object: null prototype] {}"),
+                    row(&["no error"]),
+                    row(&["no error"]),
+                    row(&["no error"]),
+                    row(&["no error"]),
+                    row(&bad_decrypt),
+                    row(&bad_decrypt),
+                    row(&traditional),
+                    row(&too_long),
                 ];
                 assert_eq!(result, expected);
             })
