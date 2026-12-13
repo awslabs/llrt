@@ -1,18 +1,21 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 use jiff::{
-    civil::DateTime, fmt::temporal::DateTimeParser, SpanRelativeTo, ZonedDateTime as Zoned,
+    civil::DateTime,
+    fmt::temporal::DateTimeParser,
+    tz::{Disambiguation, OffsetConflict},
+    SpanRelativeTo, ZonedDateTime as Zoned,
 };
 use llrt_utils::result::ResultExt;
 use rquickjs::{Class, Ctx, Result, Value};
 
 use crate::calendar::{split_calendar_annotation, Calendar, FieldSet, PreparedFields};
-use crate::plain_date::PlainDate;
-use crate::plain_date_time::PlainDateTime;
-use crate::zoned_date_time::ZonedDateTime;
+use crate::utils::zoned::from_fields;
+use crate::utils::Overflow;
 
-use super::zoned::from_fields;
-use super::Overflow;
+use super::plain_date::PlainDate;
+use super::plain_date_time::PlainDateTime;
+use super::zoned_date_time::ZonedDateTime;
 
 pub(crate) enum RelativeTo {
     Civil(DateTime),
@@ -44,7 +47,14 @@ impl RelativeTo {
             let calendar = Calendar::from_object(ctx, obj)?;
             let fields = PreparedFields::read(ctx, obj, calendar.ops(), FieldSet::Zoned, false)?;
             if fields.time_zone.is_some() {
-                let zoned = from_fields(ctx, &fields, &calendar, Overflow::Reject)?;
+                let zoned = from_fields(
+                    ctx,
+                    &fields,
+                    &calendar,
+                    Disambiguation::Compatible,
+                    OffsetConflict::Reject,
+                    Overflow::Reject,
+                )?;
                 return Ok(Some(Self::Zoned(zoned)));
             }
             let date = calendar
@@ -64,10 +74,10 @@ impl RelativeTo {
             .or_throw_range(ctx, "")?;
 
         if pieces.time_zone_annotation().is_some() {
-            let zoned = ZonedDateTime::from_str(ctx, &str)?;
+            let zoned = ZonedDateTime::from_str(ctx, &str, None)?;
             Ok(Some(Self::Zoned(zoned.into_inner())))
         } else {
-            let date = PlainDate::from_str(ctx, &str)?;
+            let date = PlainDate::from_str(ctx, &str, None)?;
             Ok(Some(Self::Civil(date.into_inner().into())))
         }
     }

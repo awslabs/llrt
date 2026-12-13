@@ -3,11 +3,30 @@
 use std::str::FromStr;
 
 use jiff::{
-    tz::{Offset, TimeZone},
+    civil::Date,
+    tz::{AmbiguousOffset, Offset, TimeZone},
     ZonedDateTime as Zoned,
 };
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Result};
+
+pub(crate) fn start_of_day(ctx: &Ctx<'_>, date: Date, tz: TimeZone) -> Result<Zoned> {
+    let midnight = date.at(0, 0, 0, 0);
+    let ambiguous = tz.to_ambiguous_timestamp(midnight);
+    let earlier = ambiguous.earlier().or_throw_range(ctx, "")?;
+    if matches!(ambiguous.offset(), AmbiguousOffset::Gap { .. }) {
+        // A gap can begin on the previous date, so its end is not necessarily 01:00.
+        let later = ambiguous.later().or_throw_range(ctx, "")?;
+        return tz
+            .following(earlier)
+            .take_while(|transition| transition.timestamp() <= later)
+            .map(|transition| transition.timestamp().to_zoned_datetime(tz.clone()))
+            .filter(|zoned| zoned.datetime() > midnight)
+            .min_by_key(|zoned| (zoned.datetime(), zoned.timestamp()))
+            .or_throw_range(ctx, "Cannot find start-of-day transition");
+    }
+    Ok(earlier.to_zoned_datetime(tz))
+}
 
 pub(crate) fn parse_temporal_time_zone(
     ctx: &Ctx<'_>,

@@ -126,6 +126,41 @@ describe("Static methods", () => {
       // expect(zdt4.toString()).toBe("2024-11-03T01:05:00-05:00[America/New_York]");
     });
 
+    it("resolves date-only strings to the start of day regardless of disambiguation", () => {
+      for (const [input, disambiguation, expected] of [
+        [
+          "1919-03-31[America/Toronto]",
+          "earlier",
+          "1919-03-31T00:30:00-04:00[America/Toronto]",
+        ],
+        [
+          "1919-03-31[America/Toronto]",
+          "reject",
+          "1919-03-31T00:30:00-04:00[America/Toronto]",
+        ],
+        [
+          "2011-12-30[Pacific/Apia]",
+          "earlier",
+          "2011-12-31T00:00:00+14:00[Pacific/Apia]",
+        ],
+        [
+          "2010-11-07[America/St_Johns]",
+          "later",
+          "2010-11-07T00:00:00-02:30[America/St_Johns]",
+        ],
+        ["2020-01-01[+05:30]", "reject", "2020-01-01T00:00:00+05:30[+05:30]"],
+      ]) {
+        expect(
+          Temporal.ZonedDateTime.from(input, { disambiguation }).toString()
+        ).toBe(expected);
+      }
+      expect(() =>
+        Temporal.ZonedDateTime.from("1919-03-31[America/Toronto]", {
+          disambiguation: "bad",
+        })
+      ).toThrow(RangeError);
+    });
+
     it("Rejects rounded HH:MM offsets in property bags", () => {
       expect(() =>
         Temporal.ZonedDateTime.from({
@@ -136,6 +171,74 @@ describe("Static methods", () => {
           timeZone: "Africa/Monrovia",
         })
       ).toThrow(RangeError);
+    });
+
+    it("defaults an undefined offset option to reject", () => {
+      const inputs = [
+        "2020-11-01T04:00-07:00[America/Los_Angeles]",
+        {
+          year: 2020,
+          month: 11,
+          day: 1,
+          hour: 4,
+          offset: "-07:00",
+          timeZone: "America/Los_Angeles",
+        },
+      ];
+      for (const input of inputs) {
+        expect(() =>
+          Temporal.ZonedDateTime.from(input, { offset: undefined })
+        ).toThrow(RangeError);
+      }
+    });
+
+    it("reads and validates from options in order for every input type", () => {
+      const zdt = Temporal.ZonedDateTime.from("2020-01-01T00:00[UTC]");
+      for (const input of [
+        zdt,
+        "2020-01-01T00:00[UTC]",
+        { year: 2020, month: 1, day: 1, timeZone: "UTC" },
+      ]) {
+        const calls = [];
+        Temporal.ZonedDateTime.from(input, {
+          get disambiguation() {
+            calls.push("disambiguation");
+            return "later";
+          },
+          get offset() {
+            calls.push("offset");
+            return "reject";
+          },
+          get overflow() {
+            calls.push("overflow");
+            return "constrain";
+          },
+        });
+        expect(calls).toStrictEqual(["disambiguation", "offset", "overflow"]);
+        expect(() =>
+          Temporal.ZonedDateTime.from(input, { offset: "bad" })
+        ).toThrow(RangeError);
+        expect(() =>
+          Temporal.ZonedDateTime.from(input, { disambiguation: "bad" })
+        ).toThrow(RangeError);
+        expect(() =>
+          Temporal.ZonedDateTime.from(input, {
+            get offset() {
+              throw new Error("offset getter");
+            },
+          })
+        ).toThrow("offset getter");
+        expect(() =>
+          Temporal.ZonedDateTime.from(input, {
+            get disambiguation() {
+              throw new Error("disambiguation getter");
+            },
+          })
+        ).toThrow("disambiguation getter");
+      }
+      expect(
+        Temporal.ZonedDateTime.from(zdt, { offset: "use" }).equals(zdt)
+      ).toBe(true);
     });
   });
 });
@@ -483,6 +586,46 @@ describe("Instance methods", () => {
       );
     });
 
+    it("reads and validates options in specification order", () => {
+      const zdt = Temporal.ZonedDateTime.from("2020-01-31T12:00[UTC]");
+      const calls = [];
+      const options = {
+        get disambiguation() {
+          calls.push("disambiguation");
+          return undefined;
+        },
+        get offset() {
+          calls.push("offset");
+          return undefined;
+        },
+        get overflow() {
+          calls.push("overflow");
+          return "constrain";
+        },
+      };
+      expect(zdt.with({ month: 2 }, options).day).toBe(29);
+      expect(calls).toStrictEqual(["disambiguation", "offset", "overflow"]);
+      expect(() => zdt.with({ month: 2 }, { overflow: "reject" })).toThrow(
+        RangeError
+      );
+      expect(() => zdt.with({ day: 1 }, { disambiguation: "bad" })).toThrow(
+        RangeError
+      );
+      expect(() => zdt.with({ day: 1 }, { offset: "bad" })).toThrow(RangeError);
+      expect(() => zdt.with({ day: 1 }, null)).toThrow(TypeError);
+      const error = new Error("option getter");
+      expect(() =>
+        zdt.with(
+          { day: 1 },
+          {
+            get disambiguation() {
+              throw error;
+            },
+          }
+        )
+      ).toThrow("option getter");
+    });
+
     describe("Offset during date changes", () => {
       it("By default", () => {
         const zdt = Temporal.ZonedDateTime.from(
@@ -513,7 +656,7 @@ describe("Instance methods", () => {
         );
       });
 
-      it.skip("If you use offset: `use`, then the offset will be used as-is to obtain the exact time first, and then recalculate the offset", () => {
+      it("If you use offset: `use`, then the offset will be used as-is to obtain the exact time first, and then recalculate the offset", () => {
         const zdt = Temporal.ZonedDateTime.from(
           "2021-07-01T12:00:00-04:00[America/New_York]"
         );
@@ -524,7 +667,7 @@ describe("Instance methods", () => {
         );
       });
 
-      it.skip("You can also set offset: `reject` to throw an error if the original offset is invalid, forcing an explicit new offset to be specified", () => {
+      it("You can also set offset: `reject` to throw an error if the original offset is invalid, forcing an explicit new offset to be specified", () => {
         const zdt = Temporal.ZonedDateTime.from(
           "2021-07-01T12:00:00-04:00[America/New_York]"
         );

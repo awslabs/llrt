@@ -3,7 +3,8 @@
 use jiff::{SpanRound, Unit};
 use rquickjs::{Ctx, Result, Value};
 
-use super::relative_to::RelativeTo;
+use crate::relative_to::RelativeTo;
+
 use super::{get_duration_unit, get_round_mode};
 
 pub(crate) trait SpanRoundExt {

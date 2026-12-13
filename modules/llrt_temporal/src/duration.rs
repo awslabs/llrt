@@ -12,11 +12,12 @@ use rquickjs::{
 };
 
 use crate::utils::date::fill_duration_from_iter as fill_date_from_iter;
-use crate::utils::relative_to::RelativeTo;
 use crate::utils::span::SpanExt;
 use crate::utils::span_round::SpanRoundExt;
 use crate::utils::span_total::SpanTotalExt;
 use crate::utils::time::fill_duration_from_iter as fill_time_from_iter;
+
+use super::relative_to::RelativeTo;
 
 #[derive(Clone, JsLifetime, Trace)]
 #[rquickjs::class]
