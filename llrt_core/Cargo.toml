@@ -94,7 +94,7 @@ llrt_build = { workspace = true }
 phf_codegen = { version = "0.14", default-features = false }
 rquickjs = { version = "0.15", default-features = false }
 zstd = { version = "0.14", default-features = false, features = ["zdict_builder"] }
-walkdir = { version = "2", default-features = false }
+walkdir = { version = "3", default-features = false }
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false }
