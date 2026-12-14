@@ -33,7 +33,7 @@ either = { version = "1", default-features = false }
 http-body = { version = "1", default-features = false }
 http-body-util = { version = "0.1", default-features = false }
 hyper = { version = "1", features = ["client"], default-features = false }
-hyper-util = { version = "=0.1.21", features = ["client-legacy"], default-features = false }
+hyper-util = { version = "=0.1.22", features = ["client-legacy"], default-features = false }
 itoa = { version = "1", default-features = false }
 llrt_abort = { workspace = true }
 llrt_buffer = { workspace = true }
