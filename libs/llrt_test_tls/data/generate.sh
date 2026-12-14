@@ -1,7 +1,8 @@
 #! /bin/bash
 
-# Usage: ./generate.sh          regenerates the server and client certificates
+# Usage: ./generate.sh          regenerates the server and client certificates and the keys
 #        ./generate.sh client   regenerates only the client certificates
+#        ./generate.sh keys     regenerates only the encrypted EC keys
 
 # Client certificates for mutual TLS tests. They have their own CA, so they
 # can be regenerated without changing the server certificates.
@@ -26,8 +27,23 @@ generate_client() {
   rm client.csr client-ca.key client-ca.srl client-extensions.cnf
 }
 
+# A small EC key encrypted with the HMAC-SHA1 PRF and with scrypt, and with
+# HMAC-MD5 and 3DES, which the rustls backends don't support
+generate_keys() {
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ec.key
+  openssl pkcs8 -topk8 -in ec.key -v2prf hmacWithSHA1 -passout pass:pässphrase -out ec-encrypted-hmac-sha1.key
+  openssl pkcs8 -topk8 -in ec.key -scrypt -passout pass:pässphrase -out ec-encrypted-scrypt.key
+  openssl pkcs8 -topk8 -in ec.key -v2prf hmacWithMD5 -passout pass:pässphrase -out ec-encrypted-hmac-md5.key
+  openssl pkcs8 -topk8 -in ec.key -v2 des3 -passout pass:pässphrase -out ec-encrypted-des3.key
+}
+
 if [ "$1" = "client" ]; then
   generate_client
+  exit 0
+fi
+
+if [ "$1" = "keys" ]; then
+  generate_keys
   exit 0
 fi
 
@@ -52,3 +68,4 @@ openssl x509 -req -in server.csr -CA root.pem -CAkey root.key -CAcreateserial -o
 rm server.csr root.key root.srl extensions.cnf
 
 generate_client
+generate_keys
