@@ -27,6 +27,13 @@ cargo install llrt
 
 This build does not include the AWS SDK; bundle your dependencies with your application.
 
+Or install a prebuilt release binary with Homebrew (macOS and Linux):
+
+```sh
+brew tap awslabs/llrt https://github.com/awslabs/llrt
+brew install awslabs/llrt/llrt
+```
+
 ## Configure Lambda functions to use LLRT
 
 Download the last LLRT release from <https://github.com/awslabs/llrt/releases>
