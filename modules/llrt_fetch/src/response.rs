@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 use std::{
+    cell::Cell,
     pin::Pin,
     rc::Rc,
     sync::{
@@ -25,12 +26,13 @@ use llrt_json::{parse::json_parse, stringify::json_stringify};
 use llrt_stream_web::{
     readable_stream_default_controller_close_stream,
     readable_stream_default_controller_enqueue_value,
-    readable_stream_default_controller_error_stream, utils::promise::ResolveablePromise,
+    readable_stream_default_controller_error_stream,
+    utils::promise::{PromisePrimordials, ResolveablePromise},
     CancelAlgorithm, NativePullResult, PullAlgorithm, ReadableStream,
     ReadableStreamControllerClass, ReadableStreamDefaultControllerClass,
 };
 use llrt_url::{url_class::URL, url_search_params::URLSearchParams};
-use llrt_utils::{bytes::ObjectBytes, mc_oneshot};
+use llrt_utils::{bytes::ObjectBytes, mc_oneshot, primordials::Primordial};
 use rquickjs::{
     atom::PredefinedAtom,
     class::{Trace, Tracer},
@@ -342,7 +344,12 @@ impl<'js> Response<'js> {
                 let incoming = incoming.clone();
                 let content_encoding = content_encoding.clone();
                 drop(body_guard);
-                let stream = create_body_stream(&ctx, incoming, content_encoding)?;
+                let stream = create_body_stream(
+                    &ctx,
+                    incoming,
+                    content_encoding,
+                    self.abort_receiver.clone(),
+                )?;
                 *self.body_stream.write().unwrap() = Some(stream.clone());
                 Ok(stream)
             },
@@ -564,8 +571,12 @@ impl<'js> Response<'js> {
                 }
 
                 // Convert to stream first, then tee
-                let stream_val =
-                    create_body_stream(&ctx, incoming.clone(), content_encoding.clone())?;
+                let stream_val = create_body_stream(
+                    &ctx,
+                    incoming.clone(),
+                    content_encoding.clone(),
+                    self.abort_receiver.clone(),
+                )?;
                 let stream = Class::<ReadableStream>::from_value(&stream_val)?;
                 let (branch1, branch2) =
                     llrt_stream_web::tee_readable_stream(ctx.clone(), stream.clone())?;
@@ -1146,10 +1157,45 @@ async fn read_body_chunk(
     })
 }
 
+/// Outcome of waiting for the next chunk of an incoming body.
+enum ChunkRead<'js> {
+    /// The body produced a chunk, reached EOF, or failed.
+    Done(std::result::Result<Option<Vec<u8>>, String>),
+    /// The fetch's `AbortSignal` fired. Carries the abort reason.
+    Aborted(Value<'js>),
+    /// The body stream was cancelled (e.g. `reader.cancel()`).
+    Cancelled,
+}
+
+/// Like [`read_body_chunk`], but stops early if the fetch is aborted or the
+/// body stream is cancelled. Abort is checked first, so an already-aborted
+/// fetch never hands out more data.
+async fn read_body_chunk_or_abort<'js>(
+    body: &mut Incoming,
+    decoder: &RwLock<Option<StreamingDecoder>>,
+    has_decoder: bool,
+    abort_receiver: Option<&mc_oneshot::Receiver<Value<'js>>>,
+    cancel_receiver: &mc_oneshot::Receiver<()>,
+) -> ChunkRead<'js> {
+    let aborted = async {
+        match abort_receiver {
+            Some(receiver) => receiver.recv().await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        reason = aborted => ChunkRead::Aborted(reason),
+        _ = cancel_receiver.recv() => ChunkRead::Cancelled,
+        result = read_body_chunk(body, decoder, has_decoder) => ChunkRead::Done(result),
+    }
+}
+
 fn create_body_stream<'js>(
     ctx: &Ctx<'js>,
     incoming: Arc<RwLock<Option<Incoming>>>,
     content_encoding: Option<String>,
+    abort_receiver: Option<mc_oneshot::Receiver<Value<'js>>>,
 ) -> Result<Value<'js>> {
     let has_decoder = content_encoding
         .as_ref()
@@ -1159,14 +1205,23 @@ fn create_body_stream<'js>(
         .and_then(|enc| StreamingDecoder::new(enc).ok());
     let decoder_state: Arc<RwLock<Option<StreamingDecoder>>> = Arc::new(RwLock::new(decoder));
 
-    // Clones for native_pull (pull closure moves the originals)
+    // Fires when the stream is cancelled, so an in-flight read stops waiting
+    // on the network and drops the body.
+    let (cancel_sender, cancel_receiver) = mc_oneshot::channel::<()>();
+
+    // Clones for native_pull and cancel (pull closure moves the originals)
     let incoming_for_native = incoming.clone();
+    let incoming_for_cancel = incoming.clone();
     let decoder_for_native = decoder_state.clone();
+    let abort_for_native = abort_receiver.clone();
+    let cancel_for_native = cancel_receiver.clone();
 
     let pull = PullAlgorithm::from_fn(
         move |ctx: Ctx<'js>, controller: ReadableStreamControllerClass<'js>| {
             let incoming = incoming.clone();
             let decoder_state = decoder_state.clone();
+            let abort_receiver = abort_receiver.clone();
+            let cancel_receiver = cancel_receiver.clone();
 
             let ctrl_class: ReadableStreamDefaultControllerClass = match controller {
                 ReadableStreamControllerClass::ReadableStreamDefaultController(c) => c,
@@ -1195,8 +1250,16 @@ fn create_body_stream<'js>(
                     },
                 };
 
-                match read_body_chunk(&mut body, &decoder_state, has_decoder).await {
-                    Ok(Some(bytes)) => {
+                match read_body_chunk_or_abort(
+                    &mut body,
+                    &decoder_state,
+                    has_decoder,
+                    abort_receiver.as_ref(),
+                    &cancel_receiver,
+                )
+                .await
+                {
+                    ChunkRead::Done(Ok(Some(bytes))) => {
                         // Put the body back for the next pull, then enqueue the chunk
                         *incoming.write().unwrap() = Some(body);
                         let array = TypedArray::<u8>::new(ctx2.clone(), bytes)?;
@@ -1206,14 +1269,25 @@ fn create_body_stream<'js>(
                             array.into_value(),
                         )?;
                     },
-                    Ok(None) => {
+                    ChunkRead::Done(Ok(None)) => {
                         // EOF — close the stream
                         readable_stream_default_controller_close_stream(ctx2, ctrl_class)?;
                     },
-                    Err(msg) => {
+                    ChunkRead::Done(Err(msg)) => {
                         // Propagate hyper/decompression errors to the JS stream
                         let v = rquickjs::String::from_str(ctx2.clone(), &msg)?.into_value();
                         readable_stream_default_controller_error_stream(ctrl_class, v)?;
+                    },
+                    ChunkRead::Aborted(reason) => {
+                        // Drop the body so hyper closes the connection, then
+                        // error the stream with the abort reason.
+                        drop(body);
+                        readable_stream_default_controller_error_stream(ctrl_class, reason)?;
+                    },
+                    ChunkRead::Cancelled => {
+                        // The stream is already closed by the cancel; dropping
+                        // the body closes the connection.
+                        drop(body);
                     },
                 }
                 resolveable.resolve_undefined()?;
@@ -1224,18 +1298,44 @@ fn create_body_stream<'js>(
         },
     );
 
-    let stream = ReadableStream::from_pull_algorithm(
-        ctx.clone(),
-        pull,
-        CancelAlgorithm::ReturnPromiseUndefined,
-    )?;
+    // Per the Fetch spec, cancelling the response body aborts the fetch: stop
+    // any in-flight read and drop the body so the connection is closed.
+    let cancel = CancelAlgorithm::from_fn(move |reason: Value<'js>| {
+        cancel_sender.send(());
+        incoming_for_cancel.write().unwrap().take();
+        Ok(PromisePrimordials::get(reason.ctx())?
+            .promise_resolved_with_undefined
+            .clone())
+    });
+
+    let stream = ReadableStream::from_pull_algorithm(ctx.clone(), pull, cancel)?;
 
     // Set native_pull on controller for reader.read() fast-path
     {
         let incoming2 = incoming_for_native;
         let state2 = decoder_for_native;
+        let abort2 = abort_for_native;
+        let cancel2 = cancel_for_native;
+        // Set once an abort has dropped the body, so later reads keep
+        // rejecting instead of reporting EOF.
+        let aborted = Rc::new(Cell::new(false));
         let np: Rc<llrt_stream_web::NativePullFn> = Rc::new(move |ctx: &rquickjs::Ctx<'js>| {
             let mut guard = incoming2.write().unwrap();
+
+            // Abort after the response arrived: drop the body (closing the
+            // connection) and reject this read with the abort reason.
+            if aborted.get() || guard.is_some() {
+                if let Some(reason) = abort2.as_ref().and_then(|r| r.try_recv()) {
+                    aborted.set(true);
+                    *guard = None;
+                    drop(guard);
+                    let ctx = ctx.clone();
+                    return Ok(NativePullResult::Pending(Box::pin(async move {
+                        Err(ctx.throw(reason))
+                    })));
+                }
+            }
+
             let Some(body) = guard.as_mut() else {
                 return Ok(llrt_stream_web::NativePullResult::Eof);
             };
@@ -1321,6 +1421,9 @@ fn create_body_stream<'js>(
 
                         let incoming = incoming2.clone();
                         let state = state2.clone();
+                        let abort = abort2.clone();
+                        let cancel = cancel2.clone();
+                        let aborted = aborted.clone();
                         let ctx = ctx.clone();
 
                         let fut = async move {
@@ -1328,13 +1431,30 @@ fn create_body_stream<'js>(
                                 return Ok(None);
                             };
 
-                            match read_body_chunk(&mut body, &state, has_decoder).await {
-                                Ok(Some(chunk)) => {
+                            match read_body_chunk_or_abort(
+                                &mut body,
+                                &state,
+                                has_decoder,
+                                abort.as_ref(),
+                                &cancel,
+                            )
+                            .await
+                            {
+                                ChunkRead::Done(Ok(Some(chunk))) => {
                                     *incoming.write().unwrap() = Some(body);
                                     Ok(Some(TypedArray::<u8>::new(ctx, chunk)?.into_value()))
                                 },
-                                Ok(None) => Ok(None),
-                                Err(msg) => Err(Exception::throw_message(&ctx, &msg)),
+                                ChunkRead::Done(Ok(None)) => Ok(None),
+                                ChunkRead::Done(Err(msg)) => {
+                                    Err(Exception::throw_message(&ctx, &msg))
+                                },
+                                ChunkRead::Aborted(reason) => {
+                                    // Dropping the body closes the connection.
+                                    aborted.set(true);
+                                    drop(body);
+                                    Err(ctx.throw(reason))
+                                },
+                                ChunkRead::Cancelled => Ok(None),
                             }
                         };
 
@@ -1356,8 +1476,13 @@ fn create_body_stream<'js>(
 
 #[cfg(test)]
 mod tests {
-    use llrt_test::{test_async_with_opts, TestOptions};
-    use rquickjs::{prelude::This, CatchResultExt, Class, Function, Object, Promise};
+    use llrt_test::{
+        call_test, test_async_with, test_async_with_opts, ModuleEvaluator, TestOptions,
+    };
+    use rquickjs::{
+        prelude::{Async, This},
+        CatchResultExt, Class, Function, Object, Promise,
+    };
     use wiremock::*;
 
     use super::*;
@@ -1564,6 +1689,208 @@ mod tests {
             },
             TestOptions::new().no_pending_jobs(),
         )
+        .await;
+    }
+
+    /// Starts a server that answers with the headers and one chunk of a
+    /// chunked response, then leaves the response open. The receiver gets
+    /// `true` when the client closes the connection, or `false` if it is
+    /// still open after 5 seconds (the server then closes it itself).
+    fn start_open_chunked_server() -> (String, std::sync::mpsc::Receiver<bool>) {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut buf).unwrap();
+                if n == 0 {
+                    return;
+                }
+                request.extend_from_slice(&buf[..n]);
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\n\
+                      Content-Type: text/event-stream\r\n\
+                      Transfer-Encoding: chunked\r\n\r\n\
+                      d\r\ndata: hello\n\n\r\n",
+                )
+                .unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let closed = loop {
+                match socket.read(&mut buf) {
+                    Ok(0) => break true,
+                    Ok(_) => continue,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        break false
+                    },
+                    Err(_) => break true,
+                }
+            };
+            let _ = closed_tx.send(closed);
+            // Ends the response if the client didn't, so a broken client
+            // fails the test instead of hanging it.
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        });
+
+        (url, closed_rx)
+    }
+
+    /// Runs one case against [`start_open_chunked_server`] and returns what
+    /// the second `reader.read()` gave and whether the client closed the
+    /// connection. The close is checked while the response is still alive in
+    /// JS, so tearing down the runtime can't close it for us.
+    async fn run_open_stream_case(mode: &'static str) -> String {
+        let (url, closed_rx) = start_open_chunked_server();
+        let closed_rx = Arc::new(std::sync::Mutex::new(Some(closed_rx)));
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+
+        test_async_with(|ctx| {
+            let url = url.clone();
+            let result_tx = result_tx.clone();
+            let closed_rx = closed_rx.clone();
+            Box::pin(async move {
+                llrt_abort::init(&ctx).unwrap();
+                llrt_stream_web::init(&ctx).unwrap();
+                crate::init(&ctx).unwrap();
+                let wait_for_close = Function::new(
+                    ctx.clone(),
+                    Async(move || {
+                        let closed_rx = closed_rx.lock().unwrap().take().unwrap();
+                        async move {
+                            // Wait off the runtime thread so hyper's
+                            // connection task can run and close the socket.
+                            let closed =
+                                tokio::task::spawn_blocking(move || closed_rx.recv().unwrap())
+                                    .await
+                                    .unwrap();
+                            Ok::<_, rquickjs::Error>(closed)
+                        }
+                    }),
+                )
+                .unwrap();
+                ctx.globals().set("waitForClose", wait_for_close).unwrap();
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        export async function test(url, mode) {
+                            const controller = new AbortController();
+                            const response = await fetch(url, { signal: controller.signal });
+                            const reader = response.body.getReader();
+                            reader.closed.catch(() => {});
+                            const first = await reader.read();
+                            if (first.done || first.value.byteLength !== 13) {
+                                return "bad first read";
+                            }
+                            let next;
+                            if (mode === "abort") {
+                                controller.abort();
+                                next = reader.read();
+                            } else if (mode === "abort-pending") {
+                                next = reader.read();
+                                controller.abort("stopped");
+                            } else {
+                                next = reader.read();
+                                await reader.cancel();
+                            }
+                            let outcome;
+                            try {
+                                const result = await next;
+                                outcome = result.done ? "done" : "value";
+                            } catch (e) {
+                                outcome =
+                                    "rejected: " + (e?.name === "AbortError" ? e.name : String(e));
+                            }
+                            const closed = await waitForClose();
+                            // Keep the response reachable until the check is done.
+                            return `${outcome}; closed=${closed}; ${response.status}`;
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, (url, mode)).await;
+                result_tx.send(result).unwrap();
+            })
+        })
+        .await;
+
+        result_rx.recv().unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_abort_rejects_read_and_closes_connection() {
+        let result = run_open_stream_case("abort").await;
+        assert_eq!(result, "rejected: AbortError; closed=true; 200");
+    }
+
+    #[tokio::test]
+    async fn test_abort_rejects_pending_read_and_closes_connection() {
+        let result = run_open_stream_case("abort-pending").await;
+        assert_eq!(result, "rejected: stopped; closed=true; 200");
+    }
+
+    #[tokio::test]
+    async fn test_cancel_closes_connection() {
+        let result = run_open_stream_case("cancel").await;
+        assert_eq!(result, "done; closed=true; 200");
+    }
+
+    #[tokio::test]
+    async fn test_abort_after_body_read_keeps_done() {
+        let mock_server = MockServer::start().await;
+        Mock::given(matchers::path("done/"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("all of it"))
+            .mount(&mock_server)
+            .await;
+        let url = format!("http://{}/done/", mock_server.address());
+
+        test_async_with(|ctx| {
+            let url = url.clone();
+            Box::pin(async move {
+                llrt_abort::init(&ctx).unwrap();
+                llrt_stream_web::init(&ctx).unwrap();
+                crate::init(&ctx).unwrap();
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        export async function test(url) {
+                            const controller = new AbortController();
+                            const response = await fetch(url, { signal: controller.signal });
+                            const reader = response.body.getReader();
+                            let bytes = 0;
+                            for (;;) {
+                                const { done, value } = await reader.read();
+                                if (done) break;
+                                bytes += value.byteLength;
+                            }
+                            controller.abort();
+                            const after = await reader.read();
+                            return `${bytes}; done=${after.done}`;
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, (url,)).await;
+                assert_eq!(result, "9; done=true");
+            })
+        })
         .await;
     }
 }
