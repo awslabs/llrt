@@ -558,6 +558,12 @@ _Also available globally_
 
 [inspect](https://nodejs.org/api/util.html#utilinspectobject-options)
 
+[promisify](https://nodejs.org/api/util.html#utilpromisifyoriginal)
+
+[callbackify](https://nodejs.org/api/util.html#utilcallbackifyoriginal)
+
+[deprecate](https://nodejs.org/api/util.html#utildeprecatefn-msg-code)
+
 [TextDecoder](https://nodejs.org/api/util.html#class-utiltextdecoder)
 
 [TextDecoderStream](https://nodejs.org/api/webstreams.html#class-textdecoderstream)
