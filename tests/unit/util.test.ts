@@ -123,3 +123,37 @@ describe("TextEncoder", () => {
     expect(new TextDecoder().decode(u8Array40)).toEqual(hono);
   });
 });
+
+describe("promisify", () => {
+  it("should resolve and reject", async () => {
+    const add = (a: number, b: number, cb: any) => cb(null, a + b);
+    const fail = (cb: any) => cb(new Error("boom"));
+    expect(await defaultImport.promisify(add)(1, 2)).toEqual(3);
+    await expect(defaultImport.promisify(fail)()).rejects.toThrow("boom");
+  });
+
+  it("should honor util.promisify.custom", async () => {
+    const f: any = () => {};
+    const custom = () => Promise.resolve("custom");
+    f[defaultImport.promisify.custom] = custom;
+    expect(defaultImport.promisify(f)).toBe(custom);
+  });
+});
+
+describe("callbackify", () => {
+  it("should call back with result or error", async () => {
+    const ok = await new Promise((res) =>
+      defaultImport.callbackify(async (a: number) => a * 2)(21, (e: any, v: any) =>
+        res([e, v])
+      )
+    );
+    expect(ok).toEqual([null, 42]);
+  });
+});
+
+describe("deprecate", () => {
+  it("should return a working wrapper", () => {
+    const f = defaultImport.deprecate((a: number) => a + 1, "old", "DEP0000");
+    expect(f(1)).toEqual(2);
+  });
+});
