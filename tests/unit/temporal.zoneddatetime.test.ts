@@ -247,6 +247,90 @@ describe("Instance methods", () => {
   const zdt1 = Temporal.ZonedDateTime.from("2020-01-01T12:00:00+00:00[UTC]");
   const zdt2 = Temporal.ZonedDateTime.from("2020-01-02T12:00:00+00:00[UTC]");
 
+  it("preserves fixed-offset time zone identifiers across operations", () => {
+    for (const [input, expected] of [
+      ["-07:00", "-07:00"],
+      ["+0530", "+05:30"],
+      ["UTC", "UTC"],
+    ]) {
+      const zdt = new Temporal.ZonedDateTime(0n, input);
+      expect(zdt.timeZoneId).toBe(expected);
+      expect(zdt.withCalendar("gregory").timeZoneId).toBe(expected);
+      expect(zdt.add({ days: 1 }).timeZoneId).toBe(expected);
+      expect(zdt.withPlainTime("12:00").timeZoneId).toBe(expected);
+      expect(Temporal.ZonedDateTime.from(zdt).timeZoneId).toBe(expected);
+      expect(zdt.toString()).toContain(`[${expected}]`);
+    }
+
+    const fixed = Temporal.ZonedDateTime.from("2020-01-01T00:00[-07:00]");
+    const changed = fixed.withCalendar("gregory");
+    expect(changed.epochNanoseconds).toBe(fixed.epochNanoseconds);
+    expect(changed.timeZoneId).toBe("-07:00");
+    expect(
+      Temporal.ZonedDateTime.from({
+        year: 2020,
+        month: 1,
+        day: 1,
+        timeZone: "-07:00",
+      }).timeZoneId
+    ).toBe("-07:00");
+    expect(fixed.withTimeZone("+0530").timeZoneId).toBe("+05:30");
+  });
+
+  it("calculates hours in the local day across time zone transitions", () => {
+    for (const [input, hours] of [
+      ["2024-01-10T12:00[America/New_York]", 24],
+      ["2024-03-10T12:00[America/New_York]", 23],
+      ["2024-11-03T12:00[America/New_York]", 25],
+      ["2020-10-04T12:00[Australia/Lord_Howe]", 23.5],
+      ["1919-03-30T12:00[America/Toronto]", 23.5],
+      ["1919-03-31T12:00[America/Toronto]", 23.5],
+      ["2011-12-29T12:00[Pacific/Apia]", 24],
+    ]) {
+      expect(Temporal.ZonedDateTime.from(input).hoursInDay).toBe(hours);
+    }
+  });
+
+  it("finds the start of day even when midnight is skipped or repeated", () => {
+    const skipped = Temporal.ZonedDateTime.from(
+      "1919-03-31T12:00[America/Toronto][u-ca=gregory]"
+    );
+    const start = skipped.startOfDay();
+    expect(start.toPlainDateTime().toString()).toBe("1919-03-31T00:30:00");
+    expect(start.calendarId).toBe("gregory");
+    expect(skipped.withPlainTime().epochMilliseconds).toBe(
+      start.epochMilliseconds
+    );
+    expect(skipped.withPlainTime(undefined).epochMilliseconds).toBe(
+      start.epochMilliseconds
+    );
+    expect(skipped.withPlainTime(new Temporal.PlainTime()).toString()).toBe(
+      "1919-03-31T01:00:00-04:00[America/Toronto]"
+    );
+    const repeated = Temporal.ZonedDateTime.from(
+      "2010-11-07T23:00[America/St_Johns]"
+    );
+    expect(repeated.startOfDay().toString()).toBe(
+      "2010-11-07T00:00:00-02:30[America/St_Johns]"
+    );
+  });
+
+  it("replaces the plain time using compatible disambiguation", () => {
+    const spring = Temporal.ZonedDateTime.from(
+      "2024-03-10T12:00[America/New_York]"
+    );
+    expect(spring.withPlainTime({ hour: 2, minute: 30 }).toString()).toBe(
+      "2024-03-10T03:30:00-04:00[America/New_York]"
+    );
+    const fall = Temporal.ZonedDateTime.from(
+      "2024-11-03T12:00[America/New_York]"
+    );
+    expect(fall.withPlainTime("01:30").toString()).toBe(
+      "2024-11-03T01:30:00-04:00[America/New_York]"
+    );
+    expect(() => fall.withPlainTime(null)).toThrow(TypeError);
+  });
+
   it("respects overflow options in add() and subtract()", () => {
     const january = Temporal.ZonedDateTime.from("2019-01-31T12:00[UTC]");
     const march = Temporal.ZonedDateTime.from("2019-03-31T12:00[UTC]");

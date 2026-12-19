@@ -85,6 +85,11 @@ describe("Temporal.PlainDate", () => {
       expect(pd3.toString()).toBe("2020-01-01T12:34:56");
     });
 
+    it("converts time-like values in toPlainDateTime()", () => {
+      expect(pd1.toPlainDateTime({ hour: 15 }).hour).toBe(15);
+      expect(() => pd1.toPlainDateTime(null)).toThrow(TypeError);
+    });
+
     it("toZonedDateTime() returns a Temporal.ZonedDateTime", () => {
       const pdt1 = pd1.toZonedDateTime("Asia/Tokyo");
       expect(pdt1).toBeInstanceOf(Temporal.ZonedDateTime);
@@ -105,6 +110,53 @@ describe("Temporal.PlainDate", () => {
         plainTime: pt,
       });
       expect(pdt4.toString()).toBe("2020-01-01T12:34:56+09:00[Asia/Tokyo]");
+    });
+
+    it("converts time-like values and reads toZonedDateTime options in order", () => {
+      const calls = [];
+      const result = pd1.toZonedDateTime({
+        get timeZone() {
+          calls.push("timeZone");
+          return "UTC";
+        },
+        get plainTime() {
+          calls.push("plainTime");
+          return { hour: 15 };
+        },
+      });
+      expect(result.hour).toBe(15);
+      expect(calls).toStrictEqual(["timeZone", "plainTime"]);
+      expect(() =>
+        pd1.toZonedDateTime({
+          timeZone: "invalid",
+          get plainTime() {
+            throw new Error("plainTime getter");
+          },
+        })
+      ).toThrow(RangeError);
+      expect(() =>
+        pd1.toZonedDateTime({ timeZone: "UTC", plainTime: null })
+      ).toThrow(TypeError);
+      expect(() =>
+        pd1.toZonedDateTime({
+          timeZone: "UTC",
+          get plainTime() {
+            throw new Error("plainTime getter");
+          },
+        })
+      ).toThrow("plainTime getter");
+      expect(() =>
+        pd1.toZonedDateTime({
+          get timeZone() {
+            throw new Error("timeZone getter");
+          },
+        })
+      ).toThrow("timeZone getter");
+      expect(
+        pd1.toZonedDateTime(
+          Temporal.ZonedDateTime.from("2020-01-01T12:00[+05:30]")
+        ).offset
+      ).toBe("+05:30");
     });
 
     it("toString() returns an ISO string representation", () => {
