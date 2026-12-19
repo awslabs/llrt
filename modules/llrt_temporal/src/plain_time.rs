@@ -11,6 +11,7 @@ use rquickjs::{
     Class, Ctx, Exception, JsLifetime, Object, Result, Value,
 };
 
+use crate::utils::get_overflow;
 use crate::utils::span::SpanExt;
 use crate::utils::time::{fill_from_iter, TimeExt};
 use crate::utils::time_round::TimeRoundOption;
@@ -32,13 +33,14 @@ impl PlainTime {
     #[qjs(constructor)]
     fn new<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> Result<Self> {
         let obj = Self::fill_object(&ctx, &args)?;
-        Self::from_object(&ctx, &obj)
+        let time = Time::from_object(&ctx, &obj)?;
+        Ok(Self { inner: time })
     }
 
     #[qjs(static)]
     fn compare(ctx: Ctx<'_>, time1: Value<'_>, time2: Value<'_>) -> Result<i8> {
-        let pt1 = Self::from(ctx.clone(), time1)?;
-        let pt2 = Self::from(ctx.clone(), time2)?;
+        let pt1 = Self::from(ctx.clone(), time1, Opt(None))?;
+        let pt2 = Self::from(ctx.clone(), time2, Opt(None))?;
         Ok(match pt1.inner.cmp(&pt2.inner) {
             Ordering::Less => -1,
             Ordering::Equal => 0,
@@ -47,9 +49,9 @@ impl PlainTime {
     }
 
     #[qjs(static)]
-    fn from(ctx: Ctx<'_>, info: Value<'_>) -> Result<Self> {
+    pub(crate) fn from(ctx: Ctx<'_>, info: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         if let Some(obj) = info.as_object() {
-            return Self::from_object(&ctx, obj);
+            return Self::from_object(&ctx, obj, options.0.as_ref());
         }
 
         let str = info
@@ -57,7 +59,7 @@ impl PlainTime {
             .and_then(|s| s.to_string().ok())
             .or_throw_type(&ctx, "Cannot convert value to string")?;
 
-        Self::from_str(&ctx, &str)
+        Self::from_str(&ctx, &str, options.0.as_ref())
     }
 
     fn add(&self, ctx: Ctx<'_>, duration: Value<'_>) -> Result<Self> {
@@ -67,7 +69,7 @@ impl PlainTime {
     }
 
     fn equals(&self, ctx: Ctx<'_>, other: Value<'_>) -> Result<bool> {
-        let other = Self::from(ctx, other)?;
+        let other = Self::from(ctx, other, Opt(None))?;
         Ok(self.inner == other.inner)
     }
 
@@ -160,24 +162,26 @@ impl PlainTime {
         Ok(obj)
     }
 
-    fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Self> {
+    fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>, options: Option<&Value<'_>>) -> Result<Self> {
         if let Some(cls) = Class::<Self>::from_object(obj) {
+            let _ = get_overflow(ctx, options)?;
             return Ok(cls.borrow().clone());
         }
         if let Some(cls) = Class::<PlainDateTime>::from_object(obj) {
-            let pdt = cls.borrow().clone();
-            return Ok(pdt.to_plain_time());
+            let _ = get_overflow(ctx, options)?;
+            return Ok(cls.borrow().to_plain_time());
         }
         if let Some(cls) = Class::<ZonedDateTime>::from_object(obj) {
-            let zdt = cls.borrow().clone();
-            return Ok(zdt.to_plain_time());
-        }
-        let time = Time::from_object(ctx, obj)?;
+            let _ = get_overflow(ctx, options)?;
+            return Ok(cls.borrow().to_plain_time());
+        };
+        let time = Time::from_object_with_options(ctx, obj, options)?;
         Ok(Self { inner: time })
     }
 
-    fn from_str(ctx: &Ctx<'_>, str: &str) -> Result<Self> {
-        let time = Time::from_str(str).or_throw_range(ctx, "")?;
+    fn from_str(ctx: &Ctx<'_>, string: &str, options: Option<&Value<'_>>) -> Result<Self> {
+        let time = Time::from_str(string).or_throw_range(ctx, "")?;
+        let _ = get_overflow(ctx, options)?;
         Ok(Self { inner: time })
     }
 
@@ -193,5 +197,12 @@ impl PlainTime {
 
     pub(crate) fn new_object(time: Time) -> Self {
         Self { inner: time }
+    }
+}
+
+pub(crate) fn time_or_midnight(ctx: &Ctx<'_>, value: Option<&Value<'_>>) -> Result<Time> {
+    match value.filter(|value| !value.is_undefined()) {
+        Some(value) => Ok(PlainTime::from(ctx.clone(), value.clone(), Opt(None))?.into_inner()),
+        None => Ok(Time::MIN),
     }
 }

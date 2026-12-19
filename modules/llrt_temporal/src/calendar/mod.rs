@@ -8,11 +8,14 @@ mod iso8601;
 
 use std::{borrow::Cow, error::Error, fmt, str::FromStr};
 
-use jiff::{civil::Date, Span};
+use jiff::{civil::Date, fmt::temporal::DateTimeParser, Span};
 use llrt_utils::result::ResultExt;
-use rquickjs::{Ctx, FromJs, Object, Result, Value};
+use rquickjs::{Class, Ctx, Exception, FromJs, Object, Result, Value};
 
 use crate::utils::{parse_temporal_calendar, Overflow};
+use crate::{
+    plain_date::PlainDate, plain_date_time::PlainDateTime, zoned_date_time::ZonedDateTime,
+};
 
 pub(crate) use fields::{DateFields, FieldSet, PreparedFields, TimeFields};
 use gregorian::GregorianCalendar;
@@ -180,13 +183,46 @@ impl Calendar {
         };
         parse_temporal_calendar(ctx, ca)
     }
+
+    pub(crate) fn from_value(ctx: &Ctx<'_>, value: &Value<'_>) -> Result<Self> {
+        if let Some(obj) = value.as_object() {
+            if let Some(cls) = Class::<PlainDate>::from_object(obj) {
+                return Ok(cls.borrow().calendar().clone());
+            }
+            if let Some(cls) = Class::<PlainDateTime>::from_object(obj) {
+                return Ok(cls.borrow().calendar().clone());
+            }
+            if let Some(cls) = Class::<ZonedDateTime>::from_object(obj) {
+                return Ok(cls.borrow().calendar().clone());
+            }
+        }
+
+        let str = value
+            .as_string()
+            .and_then(|s| s.to_string().ok())
+            .or_throw_type(ctx, "Cannot convert value to string")?;
+        if let Ok(calendar) = Self::from_str(&str) {
+            return Ok(calendar);
+        }
+
+        let (datetime, annotation) = split_calendar_annotation(&str);
+        let parser = DateTimeParser::new();
+        if parser.parse_pieces(&datetime).is_ok() || parser.parse_time(&datetime).is_ok() {
+            return parse_temporal_calendar(ctx, annotation);
+        }
+        Err(Exception::throw_range(ctx, "Invalid calendar string"))
+    }
 }
 
 pub(crate) fn split_calendar_annotation(s: &str) -> (String, Option<String>) {
-    if let Some(start) = s.rfind("[u-ca=") {
+    let annotation = s
+        .rfind("[u-ca=")
+        .map(|start| (start, "[u-ca=".len()))
+        .or_else(|| s.rfind("[!u-ca=").map(|start| (start, "[!u-ca=".len())));
+    if let Some((start, prefix_len)) = annotation {
         if s.ends_with(']') {
             let jiff = s[..start].to_owned();
-            let calendar = s[start + "[u-ca=".len()..s.len() - 1].to_owned();
+            let calendar = s[start + prefix_len..s.len() - 1].to_owned();
             return (jiff, Some(calendar));
         }
     }

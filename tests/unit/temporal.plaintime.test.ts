@@ -22,6 +22,46 @@ describe("Temporal.PlainTime", () => {
       });
       expect(time.toString()).toEqual("19:39:09.068346205");
     });
+
+    it("validates and constrains time-like objects", () => {
+      expect(Temporal.PlainTime.from({ hour: 99, minute: -1 }).toString()).toBe(
+        "23:00:00"
+      );
+      expect(() => Temporal.PlainTime.from({})).toThrow(TypeError);
+      expect(() =>
+        Temporal.PlainTime.from({ hour: 24 }, { overflow: "reject" })
+      ).toThrow(RangeError);
+      expect(() =>
+        Temporal.PlainTime.from({
+          get hour() {
+            throw new Error("hour getter");
+          },
+        })
+      ).toThrow("hour getter");
+    });
+
+    it("converts Temporal objects without reading overridden time fields", () => {
+      for (const value of [
+        new Temporal.PlainTime(4, 5),
+        Temporal.PlainDateTime.from("2020-01-01T04:05"),
+        Temporal.ZonedDateTime.from("2020-01-01T04:05[UTC]"),
+      ]) {
+        Object.defineProperty(value, "hour", {
+          get() {
+            throw new Error("should not read hour");
+          },
+        });
+        expect(Temporal.PlainTime.from(value).toString()).toBe("04:05:00");
+      }
+      expect(() =>
+        Temporal.PlainTime.from(new Temporal.PlainTime(), {
+          overflow: "invalid",
+        })
+      ).toThrow(RangeError);
+      expect(() =>
+        Temporal.PlainTime.from("04:05", { overflow: "invalid" })
+      ).toThrow(RangeError);
+    });
   });
 
   describe("arithmetic methods", () => {
