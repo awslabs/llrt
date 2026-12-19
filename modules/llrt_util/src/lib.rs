@@ -1,5 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+#[cfg(test)]
+mod helpers_tests;
 mod style_text;
 #[cfg(test)]
 mod tests;
@@ -57,6 +59,9 @@ impl ModuleDef for UtilModule {
         declare.declare(stringify!(inherits))?;
         declare.declare(stringify!(styleText))?;
         declare.declare(stringify!(inspect))?;
+        declare.declare(stringify!(promisify))?;
+        declare.declare(stringify!(callbackify))?;
+        declare.declare(stringify!(deprecate))?;
         declare.declare("default")?;
         Ok(())
     }
@@ -86,6 +91,11 @@ impl ModuleDef for UtilModule {
                 Symbol::new_global(ctx.clone(), CUSTOM_INSPECT_SYMBOL_DESCRIPTION)?;
             inspect_fn.set("custom", inspect_custom)?;
             default.set("inspect", inspect_fn)?;
+
+            let helpers: Object = ctx.eval(include_str!("helpers.js"))?;
+            for name in ["promisify", "callbackify", "deprecate"] {
+                default.set(name, helpers.get::<_, Function>(name)?)?;
+            }
 
             Ok(())
         })
