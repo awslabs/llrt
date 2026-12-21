@@ -4,7 +4,6 @@ This project contains source code and supporting files for a serverless applicat
 
 - hello-world - Code for the application's Lambda function and Project Dockerfile.
 - events - Invocation events that you can use to invoke the function.
-- hello-world/tests - Unit tests for the application code.
 - template.yaml - A template that defines the application's AWS resources.
 
 The application uses several AWS resources, including Lambda functions and an API Gateway API. These resources are defined in the `template.yaml` file in this project. You can update the template to add AWS resources through the same deployment process that updates your application code.
@@ -18,14 +17,14 @@ To use the SAM CLI, you need the following tools.
 - Docker - [Install Docker community edition](https://hub.docker.com/search/?type=edition&offering=community)
 - SAM CLI - [Install the SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-install.html)
 
-To build and deploy your application for the first time, run the following in your shell:
+To build and deploy your application for the first time, run these commands from `example/llrt-sam-container-image`:
 
 ```bash
 sam build
 sam deploy --guided
 ```
 
-The first command will build a docker image from a Dockerfile and then the source of your application inside the Docker image. The second command will package and deploy your application to AWS, with a series of prompts:
+The first command builds the application image. The second command packages and deploys the application to AWS and prompts for deployment settings:
 
 - **Stack Name**: The name of the stack to deploy to CloudFormation. This should be unique to your account and region, and a good starting point would be something matching your project name.
 - **AWS Region**: The AWS region you want to deploy your app to.
@@ -43,9 +42,7 @@ Build your application with the `sam build` command.
 llrt-sam-oci$ sam build
 ```
 
-The SAM CLI builds a docker image from a Dockerfile and then installs dependencies defined in `hello-world/package.json` inside the docker image. The processed template file is saved in the `.aws-sam/build` folder.
-
-- **Note**: The Dockerfile included in this sample application uses `npm install` by default. If you are building your code for production, you can modify it to use `npm ci` instead.
+The SAM CLI builds a Docker image from `hello-world/Dockerfile`. The Dockerfile copies `app.mjs` into the image and downloads the LLRT binary. The processed template file is saved in the `.aws-sam/build` folder.
 
 Test a single function by invoking it directly with a test event. An event is a JSON document that represents the input that the function receives from the event source. Test events are included in the `events` folder in this project.
 
@@ -88,16 +85,6 @@ llrt-sam-oci$ sam logs -n HelloWorldFunction --stack-name llrt-sam-oci --tail
 ```
 
 You can find more information and examples about filtering Lambda function logs in the [SAM CLI Documentation](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-logging.html).
-
-## Unit tests
-
-Tests are defined in the `hello-world/tests` folder in this project. Use NPM to install the [Mocha test framework](https://mochajs.org/) and run unit tests from your local machine.
-
-```bash
-llrt-sam-oci$ cd hello-world
-hello-world$ npm install
-hello-world$ npm run test
-```
 
 ## Cleanup
 
