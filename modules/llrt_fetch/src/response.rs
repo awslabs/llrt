@@ -1174,7 +1174,7 @@ async fn read_body_chunk_or_abort<'js>(
     body: &mut Incoming,
     decoder: &RwLock<Option<StreamingDecoder>>,
     has_decoder: bool,
-    abort_receiver: Option<&mc_oneshot::Receiver<Value<'js>>>,
+    abort_receiver: &Option<mc_oneshot::Receiver<Value<'js>>>,
     cancel_receiver: &mc_oneshot::Receiver<()>,
 ) -> ChunkRead<'js> {
     let aborted = async {
@@ -1254,7 +1254,7 @@ fn create_body_stream<'js>(
                     &mut body,
                     &decoder_state,
                     has_decoder,
-                    abort_receiver.as_ref(),
+                    &abort_receiver,
                     &cancel_receiver,
                 )
                 .await
@@ -1435,7 +1435,7 @@ fn create_body_stream<'js>(
                                 &mut body,
                                 &state,
                                 has_decoder,
-                                abort.as_ref(),
+                                &abort,
                                 &cancel,
                             )
                             .await
@@ -1696,19 +1696,20 @@ mod tests {
     /// chunked response, then leaves the response open. The receiver gets
     /// `true` when the client closes the connection, or `false` if it is
     /// still open after 5 seconds (the server then closes it itself).
-    fn start_open_chunked_server() -> (String, std::sync::mpsc::Receiver<bool>) {
-        use std::io::{Read, Write};
+    async fn start_open_chunked_server() -> (String, tokio::sync::oneshot::Receiver<bool>) {
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
-        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+        let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
 
-        std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
             let mut buf = [0u8; 1024];
             while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-                let n = socket.read(&mut buf).unwrap();
+                let n = socket.read(&mut buf).await.unwrap();
                 if n == 0 {
                     return;
                 }
@@ -1721,29 +1722,23 @@ mod tests {
                       Transfer-Encoding: chunked\r\n\r\n\
                       d\r\ndata: hello\n\n\r\n",
                 )
+                .await
                 .unwrap();
-            socket
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let closed = loop {
-                match socket.read(&mut buf) {
-                    Ok(0) => break true,
-                    Ok(_) => continue,
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) =>
-                    {
-                        break false
-                    },
-                    Err(_) => break true,
+            // The client closes the connection when it is done with the body. Waiting
+            // is bounded, so a client that never closes fails the test instead of hanging it.
+            let closed = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => break true,
+                        Ok(_) => continue,
+                    }
                 }
-            };
+            })
+            .await
+            .unwrap_or(false);
             let _ = closed_tx.send(closed);
-            // Ends the response if the client didn't, so a broken client
-            // fails the test instead of hanging it.
-            let _ = socket.shutdown(std::net::Shutdown::Both);
+            // Ends the response if the client didn't, so a broken client fails the test.
+            let _ = socket.shutdown().await;
         });
 
         (url, closed_rx)
@@ -1754,7 +1749,7 @@ mod tests {
     /// connection. The close is checked while the response is still alive in
     /// JS, so tearing down the runtime can't close it for us.
     async fn run_open_stream_case(mode: &'static str) -> String {
-        let (url, closed_rx) = start_open_chunked_server();
+        let (url, closed_rx) = start_open_chunked_server().await;
         let closed_rx = Arc::new(std::sync::Mutex::new(Some(closed_rx)));
         let (result_tx, result_rx) = std::sync::mpsc::channel();
 
@@ -1771,12 +1766,7 @@ mod tests {
                     Async(move || {
                         let closed_rx = closed_rx.lock().unwrap().take().unwrap();
                         async move {
-                            // Wait off the runtime thread so hyper's
-                            // connection task can run and close the socket.
-                            let closed =
-                                tokio::task::spawn_blocking(move || closed_rx.recv().unwrap())
-                                    .await
-                                    .unwrap();
+                            let closed = closed_rx.await.unwrap();
                             Ok::<_, rquickjs::Error>(closed)
                         }
                     }),
