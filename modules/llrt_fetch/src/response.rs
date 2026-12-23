@@ -1091,59 +1091,60 @@ async fn read_body_chunk(
     decoder: &RwLock<Option<StreamingDecoder>>,
     has_decoder: bool,
 ) -> std::result::Result<Option<Vec<u8>>, String> {
-    // 1. Get the first frame (the only async part)
-    let first_frame = match body.frame().await {
-        Some(Ok(frame)) => frame,
-        Some(Err(e)) => return Err(e.to_string()),
-        None => {
-            let remaining = decoder.write().unwrap().take().and_then(|dec| {
-                let r = dec.finish().unwrap_or_default();
-                (!r.is_empty()).then_some(r)
-            });
-            return Ok(remaining);
-        },
-    };
+    let mut result_buffer = Vec::new();
 
-    // 2. Extract initial data
-    let Ok(first_data) = first_frame.into_data() else {
-        return Ok(None);
-    };
-
-    // 3. Accumulate into buffer, draining all synchronously-ready frames
-    let mut result_buffer = Vec::with_capacity(first_data.len());
-    let mut dec_guard = has_decoder.then(|| decoder.write().unwrap());
-    let mut error: Option<String> = None;
-
-    // Inline helper: decompress or copy data into result_buffer
-    macro_rules! process {
-        ($data:expr) => {
-            if error.is_none() {
-                if let Some(Some(dec)) = dec_guard.as_mut().map(|g| g.as_mut()) {
-                    match dec.decompress_chunk(&$data) {
-                        Ok(decompressed) => result_buffer.extend_from_slice(&decompressed),
-                        Err(e) => error = Some(e.to_string()),
-                    }
-                } else {
-                    result_buffer.extend_from_slice(&$data);
-                }
-            }
+    // Frames can have no output yet, like the header of a gzip stream. That is not the end of the data.
+    while result_buffer.is_empty() {
+        // 1. Get the first frame (the only async part)
+        let first_frame = match body.frame().await {
+            Some(Ok(frame)) => frame,
+            Some(Err(e)) => return Err(e.to_string()),
+            None => {
+                let remaining = decoder.write().unwrap().take().and_then(|dec| {
+                    let r = dec.finish().unwrap_or_default();
+                    (!r.is_empty()).then_some(r)
+                });
+                return Ok(remaining);
+            },
         };
+
+        // 2. Extract initial data
+        let Ok(first_data) = first_frame.into_data() else {
+            continue;
+        };
+
+        // 3. Accumulate into buffer, draining all synchronously-ready frames
+        result_buffer.reserve(first_data.len());
+        let mut dec_guard = has_decoder.then(|| decoder.write().unwrap());
+        let mut error: Option<String> = None;
+
+        // Inline helper: decompress or copy data into result_buffer
+        macro_rules! process {
+            ($data:expr) => {
+                if error.is_none() {
+                    if let Some(Some(dec)) = dec_guard.as_mut().map(|g| g.as_mut()) {
+                        match dec.decompress_chunk(&$data) {
+                            Ok(decompressed) => result_buffer.extend_from_slice(&decompressed),
+                            Err(e) => error = Some(e.to_string()),
+                        }
+                    } else {
+                        result_buffer.extend_from_slice(&$data);
+                    }
+                }
+            };
+        }
+
+        process!(first_data);
+        body.drain_ready(|data| process!(data));
+
+        drop(dec_guard);
+
+        if let Some(e) = error {
+            return Err(e);
+        }
     }
 
-    process!(first_data);
-    body.drain_ready(|data| process!(data));
-
-    drop(dec_guard);
-
-    if let Some(e) = error {
-        return Err(e);
-    }
-
-    Ok(if result_buffer.is_empty() {
-        None
-    } else {
-        Some(result_buffer)
-    })
+    Ok(Some(result_buffer))
 }
 
 fn create_body_stream<'js>(
@@ -1258,8 +1259,6 @@ fn create_body_stream<'js>(
                             extras.push(data);
                         });
 
-                        drop(guard);
-
                         let mut chunk = if extras.is_empty() {
                             None
                         } else {
@@ -1282,6 +1281,11 @@ fn create_body_stream<'js>(
                                 }
                             }
                         }
+
+                        if chunk.as_deref().unwrap_or(&first_data).is_empty() {
+                            continue;
+                        }
+                        drop(guard);
 
                         let val = match chunk {
                             Some(buf) => TypedArray::<u8>::new(ctx.clone(), buf)?.into_value(),
