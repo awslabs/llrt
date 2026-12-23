@@ -89,6 +89,60 @@ describe("JSON Stringified", () => {
     expect(parsedData).toStrictEqual({ customKey: "VALUE", customAge: 50 });
   });
 
+  it("should call toJSON once per value and pass the key", () => {
+    const value = {
+      calls: 0,
+      toJSON(key: string) {
+        return { ...this, key, calls: ++this.calls };
+      },
+    };
+
+    expect(JSON.stringify(value)).toEqual('{"calls":1,"key":""}');
+    expect(JSON.stringify({ a: value })).toEqual('{"a":{"calls":2,"key":"a"}}');
+    expect(JSON.stringify([value])).toEqual('[{"calls":3,"key":"0"}]');
+  });
+
+  it("should print valid JSON for values that JSON can't represent", () => {
+    expect(JSON.stringify([() => 1, Symbol("a"), undefined, 1])).toEqual(
+      "[null,null,null,1]"
+    );
+    expect(JSON.stringify({ a: { toJSON() {} }, b: 1 })).toEqual('{"b":1}');
+    expect(JSON.stringify({ a: Promise.resolve(1), b: 1 })).toEqual(
+      '{"a":{},"b":1}'
+    );
+    expect(JSON.stringify(Promise.resolve(1))).toEqual("{}");
+  });
+
+  it("should use BigInt.prototype.toJSON", () => {
+    expect(() => JSON.stringify({ a: 1n })).toThrow(TypeError);
+
+    const prototype = BigInt.prototype as any;
+    prototype.toJSON = function () {
+      return this.toString();
+    };
+    try {
+      expect(JSON.stringify({ a: 1n, b: [2n] })).toEqual('{"a":"1","b":["2"]}');
+    } finally {
+      delete prototype.toJSON;
+    }
+  });
+
+  it("should use the result of the replacer for the root value", () => {
+    const replacer = (key: string, value: any) =>
+      key === "" ? { a: value.a } : value;
+
+    expect(JSON.stringify({ a: 1, b: 2 }, replacer)).toEqual('{"a":1}');
+  });
+
+  it("should call the replacer with the result of toJSON", () => {
+    const replacer = (key: string, value: any) =>
+      key === "date" ? value.slice(0, 10) : value;
+
+    expect(JSON.stringify({ date: new Date(0) }, replacer)).toEqual(
+      '{"date":"1970-01-01"}'
+    );
+  });
+
   it("should print floats without fractions as integers", () => {
     const jsonString = JSON.stringify({ value: 1.0 });
     expect(jsonString).toEqual('{"value":1}');
