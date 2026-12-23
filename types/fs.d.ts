@@ -18,6 +18,7 @@
  */
 declare module "fs" {
   import * as promises from "fs/promises";
+  import { FileSystemFlags } from "fs/promises";
   import { Buffer, BufferEncoding } from "buffer";
   export { promises };
 
@@ -301,9 +302,12 @@ declare module "fs" {
       | SharedArrayBuffer,
     options?:
       | {
+          encoding?: BufferEncoding | null | undefined;
+          flag?: FileSystemFlags | undefined;
           mode?: Mode | undefined;
         }
-      | undefined
+      | BufferEncoding
+      | null
   ): void;
 
   export namespace constants {
