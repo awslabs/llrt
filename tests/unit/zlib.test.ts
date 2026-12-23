@@ -76,6 +76,25 @@ describe("gzip/gunzip", () => {
     const decompressed = gunzipSync(compressed);
     expect(data).toEqual(decompressed.toString());
   });
+  it("gunzip should decompress all members", (done) => {
+    const compressed = Buffer.concat([gzipSync("Hello "), gzipSync("LLRT!!")]);
+    expect(gunzipSync(compressed).toString()).toEqual(data);
+    expect(() => gunzipSync(compressed, { maxOutputLength: 11 })).toThrow(
+      "Cannot create a Buffer larger than 11 bytes"
+    );
+    gunzip(compressed, (err, decompressed) => {
+      expect(decompressed.toString()).toEqual(data);
+      done();
+    });
+  });
+  it("gunzip should ignore zero padding after a member", () => {
+    const compressed = Buffer.concat([gzipSync(data), Buffer.alloc(100)]);
+    expect(gunzipSync(compressed).toString()).toEqual(data);
+  });
+  it("gunzip should throw if a member is followed by other data", () => {
+    const compressed = Buffer.concat([gzipSync(data), Buffer.from(data)]);
+    expect(() => gunzipSync(compressed)).toThrow("invalid gzip header");
+  });
 });
 
 describe("brotli", () => {
