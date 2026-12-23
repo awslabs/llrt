@@ -149,7 +149,7 @@ impl FileHandle {
             .length
             .or(options_2.length)
             .or(length.0)
-            .unwrap_or_else(|| buffer.len() - offset);
+            .unwrap_or_else(|| buffer.len().saturating_sub(offset));
         let position = options_1
             .position
             .or(options_2.position)
@@ -198,10 +198,12 @@ impl FileHandle {
             }
         }
 
+        // Only the bytes that were read are copied, the rest of the buffer is left as is
         let dst_buf = buffer
             .as_bytes_mut()
+            .and_then(|bytes| bytes.get_mut(offset..offset + bytes_read))
             .or_throw_msg(&ctx, "Buffer is detached")?;
-        dst_buf[offset..].copy_from_slice(&buf);
+        dst_buf.copy_from_slice(&buf[..bytes_read]);
 
         let result = Object::new(ctx)?;
         result.set("bytesRead", bytes_read)?;
@@ -276,7 +278,10 @@ impl FileHandle {
                         ..Default::default()
                     }
                 } else {
-                    WriteOptions::default()
+                    WriteOptions {
+                        position: Some(offset_or_position as u64),
+                        ..Default::default()
+                    }
                 }
             },
             Some(Either::Right(options)) => options,
@@ -304,7 +309,9 @@ impl FileHandle {
         };
 
         let offset = options.offset.unwrap_or(0);
-        let length = options.length.unwrap_or(buffer.len() - offset);
+        let length = options
+            .length
+            .unwrap_or_else(|| buffer.len().saturating_sub(offset));
         let position = options.position.or(position.0.flatten());
         validate_length_offset(&ctx, length, offset, buffer.len())?;
 
@@ -325,7 +332,11 @@ impl FileHandle {
                 .or_throw_msg(&ctx, "Can't seek file")?;
         }
 
-        file.write_all(&buffer[offset..length])
+        file.write_all(&buffer[offset..offset + length])
+            .await
+            .or_throw_msg(&ctx, "Failed to write to file")?;
+        // Tokio writes in the background and reports errors on the next operation
+        file.flush()
             .await
             .or_throw_msg(&ctx, "Failed to write to file")?;
 
@@ -648,6 +659,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_file_handle_read_range() {
+        let (file, path) = given_file("Hello World", OpenOptions::new().read(true)).await;
+        let path_1 = path.clone();
+
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        export async function test(filehandle) {
+                            const view = new Uint8Array(20).fill(46);
+                            const first = await filehandle.read(view, { offset: 2, length: 5 });
+                            const last = await filehandle.read(view, 10);
+                            const end = await filehandle.read(view, 0, 20);
+                            return [first.bytesRead, last.bytesRead, end.bytesRead, ...view];
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+
+                let result =
+                    call_test::<Vec<u8>, _>(&ctx, &module, (FileHandle::new(file, path_1),)).await;
+
+                assert_eq!(result[..3], [5, 6, 0]);
+                assert_eq!(&result[3..], b"..Hello... World....");
+            })
+        })
+        .await;
+
+        tokio::fs::remove_file(&path).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_file_handle_read_offset_out_of_range() {
+        let (file, path) = given_file("Hello World", OpenOptions::new().read(true)).await;
+        let path_1 = path.clone();
+
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        export async function test(filehandle) {
+                            await filehandle.read(new Uint8Array(4), 5);
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+
+                let error = call_test_err::<(), _>(&ctx, &module, (FileHandle::new(file, path_1),))
+                    .await
+                    .unwrap_err();
+
+                let CaughtError::Exception(exception) = error else {
+                    panic!("Expected exception");
+                };
+
+                assert_eq!(exception.message().unwrap(), "offset (5) <= 4");
+            })
+        })
+        .await;
+
+        tokio::fs::remove_file(&path).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn test_file_handle_read_buffer() {
         let (file, path) = given_file("Hello World", OpenOptions::new().read(true)).await;
         let path_1 = path.clone();
@@ -818,6 +899,78 @@ mod tests {
         let file_content = tokio::fs::read(&path).await.unwrap();
         tokio::fs::remove_file(&path).await.unwrap();
         assert_eq!(file_content, b"a\x00\x00\x00Hello World");
+    }
+
+    #[tokio::test]
+    async fn test_file_handle_write_range() {
+        let (file, path) = given_file("", OpenOptions::new().write(true)).await;
+        let path_1 = path.clone();
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        export async function test(filehandle) {
+                            const view = Uint8Array.from("0123456789", (char) => char.charCodeAt(0));
+                            const first = await filehandle.write(view, 6, 3);
+                            const second = await filehandle.write(view, { offset: 2, length: 4 });
+                            const third = await filehandle.write("ab", 1);
+                            return [first, second, third].map(({ bytesWritten }) => bytesWritten);
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+
+                let result =
+                    call_test::<Vec<u32>, _>(&ctx, &module, (FileHandle::new(file, path_1),)).await;
+
+                assert_eq!(result, [3, 4, 2]);
+            })
+        })
+        .await;
+
+        let file_content = tokio::fs::read(&path).await.unwrap();
+        tokio::fs::remove_file(&path).await.unwrap();
+        assert_eq!(file_content, b"6ab2345");
+    }
+
+    #[tokio::test]
+    async fn test_file_handle_write_error() {
+        let (file, path) = given_file("", OpenOptions::new().read(true)).await;
+        let path_1 = path.clone();
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        export async function test(filehandle) {
+                            await filehandle.write("Hello World");
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+
+                let error = call_test_err::<(), _>(&ctx, &module, (FileHandle::new(file, path_1),))
+                    .await
+                    .unwrap_err();
+
+                let CaughtError::Exception(exception) = error else {
+                    panic!("Expected exception");
+                };
+
+                assert!(exception
+                    .message()
+                    .unwrap()
+                    .starts_with("Failed to write to file"));
+            })
+        })
+        .await;
+
+        tokio::fs::remove_file(&path).await.unwrap();
     }
 
     #[tokio::test]
