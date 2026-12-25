@@ -66,6 +66,7 @@ tokio = { version = "1", features = [
 tracing = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["io-util", "net", "rt", "time"], default-features = false }
 llrt_compression = { workspace = true, default-features = true }
 llrt_test = { workspace = true }
 llrt_test_tls = { workspace = true, default-features = false }
