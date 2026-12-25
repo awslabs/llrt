@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::{future::Future, str::FromStr};
 
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
@@ -26,10 +26,10 @@ enum DigestAlgorithmName {
     TurboShake(u16),
 }
 
-impl TryFrom<&str> for DigestAlgorithmName {
-    type Error = ();
+impl FromStr for DigestAlgorithmName {
+    type Err = ();
 
-    fn try_from(name: &str) -> std::result::Result<Self, Self::Error> {
+    fn from_str(name: &str) -> std::result::Result<Self, Self::Err> {
         let name = name.to_ascii_uppercase();
         Ok(match name.as_str() {
             "CSHAKE128" => Self::CShake(128),
@@ -106,7 +106,7 @@ fn prepare_digest<'js>(
     data: ObjectBytes<'js>,
 ) -> Result<(DigestAlgorithm, Vec<u8>)> {
     let (name, object) = to_name_and_maybe_object(ctx, algorithm)?;
-    let Ok(name) = DigestAlgorithmName::try_from(name.as_str()) else {
+    let Ok(name) = DigestAlgorithmName::from_str(&name) else {
         return algorithm_not_supported_error(ctx);
     };
     let algorithm = match name {
