@@ -127,6 +127,12 @@ impl ZonedDateTime {
         Ok(Duration::new_object(span))
     }
 
+    fn start_of_day(&self, ctx: Ctx<'_>) -> Result<Self> {
+        let zoned = self.inner.start_of_day().or_throw_range(&ctx, "")?;
+        let ca = self.ca.clone();
+        Ok(Self { inner: zoned, ca })
+    }
+
     fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
         let duration = Duration::from_value(&ctx, &duration)?;
         let span = duration.into_inner();
@@ -195,6 +201,27 @@ impl ZonedDateTime {
         let zoned = self
             .inner
             .zoned_with_calendar(&ctx, &info, &self.ca, options.0.as_ref())?;
+        let ca = self.ca.clone();
+        Ok(Self { inner: zoned, ca })
+    }
+
+    fn with_calendar(&self, ctx: Ctx<'_>, calendar: Value<'_>) -> Result<Self> {
+        let zoned = self.inner.clone();
+        let ca = Calendar::from_value(&ctx, &calendar)?;
+        Ok(Self { inner: zoned, ca })
+    }
+
+    fn with_plain_time(&self, ctx: Ctx<'_>, time: Opt<Value<'_>>) -> Result<Self> {
+        let Some(value) = time.0.filter(|value| !value.is_undefined()) else {
+            return self.start_of_day(ctx);
+        };
+        let pt = PlainTime::from(ctx.clone(), value, Opt(None))?;
+        let zoned = self
+            .inner
+            .date()
+            .to_datetime(pt.into_inner())
+            .to_zoned_datetime(self.inner.time_zone().clone())
+            .or_throw_range(&ctx, "")?;
         let ca = self.ca.clone();
         Ok(Self { inner: zoned, ca })
     }
@@ -269,6 +296,16 @@ impl ZonedDateTime {
     }
 
     #[qjs(get)]
+    fn hours_in_day(&self, ctx: Ctx<'_>) -> Result<f64> {
+        let start = self.inner.start_of_day().or_throw_range(&ctx, "")?;
+        let tomorrow = self.inner.date().tomorrow().or_throw_range(&ctx, "")?;
+        let tz = self.inner.time_zone().clone();
+        let end = tomorrow.to_zoned_datetime(tz).or_throw_range(&ctx, "")?;
+        let nanos = end.timestamp().as_nanosecond() - start.timestamp().as_nanosecond();
+        Ok(nanos as f64 / 3_600_000_000_000.0)
+    }
+
+    #[qjs(get)]
     fn in_leap_year(&self, ctx: Ctx<'_>) -> Result<bool> {
         Ok(self.get_date_fields(&ctx)?.in_leap_year)
     }
@@ -329,11 +366,14 @@ impl ZonedDateTime {
 
     #[qjs(get)]
     fn time_zone_id(&self) -> String {
-        self.inner
-            .time_zone()
-            .iana_name()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "Etc/Unknown".to_string())
+        let tz = self.inner.time_zone();
+        if let Some(name) = tz.iana_name() {
+            return name.to_string();
+        }
+        if tz.to_fixed_offset().is_ok() {
+            return self.offset();
+        }
+        "Etc/Unknown".to_string()
     }
 
     #[qjs(get)]
@@ -358,6 +398,10 @@ impl ZonedDateTime {
 }
 
 impl ZonedDateTime {
+    pub(crate) fn calendar(&self) -> &Calendar {
+        &self.ca
+    }
+
     fn from_epoch_nanoseconds(
         ctx: &Ctx<'_>,
         ns: &Value<'_>,

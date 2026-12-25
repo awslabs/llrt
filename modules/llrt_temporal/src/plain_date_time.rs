@@ -20,9 +20,8 @@ use crate::utils::{get_overflow, parse_temporal_calendar};
 
 use super::calendar::{split_calendar_annotation, Calendar, CalendarDateFields, CalendarOps};
 use super::duration::Duration;
-use super::extract_time;
 use super::plain_date::PlainDate;
-use super::plain_time::PlainTime;
+use super::plain_time::{time_or_midnight, PlainTime};
 use super::zoned_date_time::ZonedDateTime;
 
 #[derive(Clone, JsLifetime, Trace)]
@@ -162,8 +161,14 @@ impl PlainDateTime {
         Ok(Self { inner: dt, ca })
     }
 
+    fn with_calendar(&self, ctx: Ctx<'_>, calendar: Value<'_>) -> Result<Self> {
+        let dt = self.inner;
+        let ca = Calendar::from_value(&ctx, &calendar)?;
+        Ok(Self { inner: dt, ca })
+    }
+
     fn with_plain_time(&self, ctx: Ctx<'_>, val: Opt<Value<'_>>) -> Result<Self> {
-        let time = extract_time(&ctx, &val.0)?;
+        let time = time_or_midnight(&ctx, val.0.as_ref())?;
         let dt = DateTime::from_parts(self.inner.date(), time);
         let ca = self.ca.clone();
         Ok(Self { inner: dt, ca })
@@ -286,6 +291,10 @@ impl PlainDateTime {
 }
 
 impl PlainDateTime {
+    pub(crate) fn calendar(&self) -> &Calendar {
+        &self.ca
+    }
+
     fn fill_object<'js>(ctx: &Ctx<'js>, args: &Rest<Value<'js>>) -> Result<Object<'js>> {
         let obj = Object::new(ctx.clone())?;
         let mut iter = args.0.iter().cloned();

@@ -1,5 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+use std::str::FromStr;
+
 use llrt_buffer::Buffer;
 use llrt_utils::{bytes::ObjectBytes, iterable_enum, result::ResultExt};
 use rquickjs::{
@@ -21,9 +23,9 @@ pub enum HashAlgorithm {
 
 iterable_enum!(HashAlgorithm, Md5, Sha1, Sha256, Sha384, Sha512);
 
-impl TryFrom<&str> for HashAlgorithm {
-    type Error = String;
-    fn try_from(s: &str) -> std::result::Result<Self, Self::Error> {
+impl FromStr for HashAlgorithm {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         Ok(match s.to_ascii_uppercase().as_str() {
             "MD5" => HashAlgorithm::Md5,
             "MD-5" => HashAlgorithm::Md5,
@@ -116,7 +118,7 @@ pub struct Hash {
 
 impl Hash {
     pub fn new(ctx: Ctx<'_>, algorithm: String) -> Result<Self> {
-        let algorithm = HashAlgorithm::try_from(algorithm.as_str()).or_throw(&ctx)?;
+        let algorithm = HashAlgorithm::from_str(&algorithm).or_throw(&ctx)?;
         Ok(Self {
             digest: Some(CRYPTO_PROVIDER.digest(algorithm)),
             hmac: None,
@@ -128,7 +130,7 @@ impl Hash {
         algorithm: String,
         secret: ObjectBytes<'js>,
     ) -> Result<Self> {
-        let algorithm = HashAlgorithm::try_from(algorithm.as_str()).or_throw(&ctx)?;
+        let algorithm = HashAlgorithm::from_str(&algorithm).or_throw(&ctx)?;
         let key = secret.as_bytes(&ctx)?;
         Ok(Self {
             digest: None,

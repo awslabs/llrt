@@ -10,6 +10,11 @@ use super::{get_overflow, CONVERT_ERROR};
 
 pub(crate) trait TimeExt {
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Time>;
+    fn from_object_with_options(
+        ctx: &Ctx<'_>,
+        obj: &Object<'_>,
+        options: Option<&Value<'_>>,
+    ) -> Result<Time>;
     fn time_with(
         &self,
         ctx: &Ctx<'_>,
@@ -23,6 +28,16 @@ impl TimeExt for Time {
         from_obj(ctx, obj)
     }
 
+    fn from_object_with_options(
+        ctx: &Ctx<'_>,
+        obj: &Object<'_>,
+        options: Option<&Value<'_>>,
+    ) -> Result<Self> {
+        let fields = TimeFields::read(ctx, obj, true)?;
+        let overflow = get_overflow(ctx, options)?;
+        fields.resolve(ctx, Time::MIN, overflow)
+    }
+
     fn time_with(
         &self,
         ctx: &Ctx<'_>,
@@ -31,7 +46,7 @@ impl TimeExt for Time {
     ) -> Result<Self> {
         let obj = value.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
 
-        let fields = TimeFields::read(ctx, obj)?;
+        let fields = TimeFields::read(ctx, obj, false)?;
         let overflow = get_overflow(ctx, options)?;
         fields.resolve(ctx, *self, overflow)
     }
