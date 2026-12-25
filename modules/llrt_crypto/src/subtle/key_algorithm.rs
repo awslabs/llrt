@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::uninlined_format_args)]
 
-use std::rc::Rc;
+use std::{rc::Rc, str::FromStr};
 
 #[cfg(feature = "_subtle-full")]
 use der::{
@@ -62,10 +62,10 @@ pub enum KeyUsage {
     DecapsulateBits,
 }
 
-impl TryFrom<&str> for KeyUsage {
-    type Error = String;
+impl FromStr for KeyUsage {
+    type Err = String;
 
-    fn try_from(s: &str) -> std::result::Result<Self, Self::Error> {
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         Ok(match s {
             "encrypt" => KeyUsage::Encrypt,
             "decrypt" => KeyUsage::Decrypt,
@@ -144,7 +144,7 @@ impl KeyUsage {
         for usage in key_usages.iter::<String>() {
             has_any_usages = true;
             let value = usage?;
-            let usage = KeyUsage::try_from(value.as_str()).map_err(|_| {
+            let usage = KeyUsage::from_str(&value).map_err(|_| {
                 DOMException::syntax_error(ctx, ["Invalid key usage '", &value, "'"].concat())
             })?;
             let usage = usage.mask();
