@@ -14,3 +14,7 @@ path = "src/lib.rs"
 llrt_utils = { workspace = true, default-features = false }
 rquickjs = { version = "0.15", default-features = false }
 tracing = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+llrt_test = { workspace = true }
+tokio = { version = "1", features = ["macros", "test-util"], default-features = false }
