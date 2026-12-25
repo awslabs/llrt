@@ -90,3 +90,47 @@ async fn deprecate_wraps_function() {
     .await;
     assert_eq!(result, "2|3|1");
 }
+
+#[tokio::test]
+async fn promisify_rejects_on_sync_throw() {
+    let result = run(r#"
+        import { promisify } from 'util';
+        export async function test() {
+            function f(cb) { throw new Error("sync"); }
+            try { await promisify(f)(); return "no"; } catch (e) { return e.message; }
+        }
+        "#)
+    .await;
+    assert_eq!(result, "sync");
+}
+
+#[tokio::test]
+async fn callbackify_falsy_rejection_and_name() {
+    let result = run(r#"
+        import { callbackify } from 'util';
+        export async function test() {
+            async function foo() { return Promise.reject(null); }
+            const cbf = callbackify(foo);
+            const code = await new Promise((res) => cbf((err) => res(err.code)));
+            return `${cbf.name}|${code}`;
+        }
+        "#)
+    .await;
+    assert_eq!(result, "fooCallbackified|ERR_FALSY_VALUE_REJECTION");
+}
+
+#[tokio::test]
+async fn deprecate_supports_new() {
+    let result = run(r#"
+        import { deprecate } from 'util';
+        export async function test() {
+            globalThis.console = { error: () => {} };
+            class A { constructor(v) { this.v = v; } }
+            const D = deprecate(A, "old");
+            const a = new D(5);
+            return `${a.v}|${a instanceof A}`;
+        }
+        "#)
+    .await;
+    assert_eq!(result, "5|true");
+}

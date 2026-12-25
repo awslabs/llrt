@@ -1,5 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+mod helpers;
 #[cfg(test)]
 mod helpers_tests;
 mod style_text;
@@ -92,10 +93,20 @@ impl ModuleDef for UtilModule {
             inspect_fn.set("custom", inspect_custom)?;
             default.set("inspect", inspect_fn)?;
 
-            let helpers: Object = ctx.eval(include_str!("helpers.js"))?;
-            for name in ["promisify", "callbackify", "deprecate"] {
-                default.set(name, helpers.get::<_, Function>(name)?)?;
-            }
+            let promisify_fn =
+                Function::new(ctx.clone(), helpers::promisify)?.with_name("promisify")?;
+            let promisify_custom =
+                Symbol::new_global(ctx.clone(), helpers::PROMISIFY_CUSTOM_SYMBOL_DESCRIPTION)?;
+            promisify_fn.set("custom", promisify_custom)?;
+            default.set("promisify", promisify_fn)?;
+            default.set(
+                "callbackify",
+                Function::new(ctx.clone(), helpers::callbackify)?.with_name("callbackify")?,
+            )?;
+            default.set(
+                "deprecate",
+                Function::new(ctx.clone(), helpers::deprecate)?.with_name("deprecate")?,
+            )?;
 
             Ok(())
         })
