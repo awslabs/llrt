@@ -7,7 +7,9 @@ use jiff::{
     ZonedDateTime as Zoned,
 };
 use llrt_utils::result::ResultExt;
-use rquickjs::{Ctx, Result};
+use rquickjs::{Class, Ctx, Result, Value};
+
+use crate::zoned_date_time::ZonedDateTime;
 
 pub(crate) fn parse_temporal_time_zone(
     ctx: &Ctx<'_>,
@@ -31,6 +33,22 @@ pub(crate) fn parse_temporal_time_zone(
     };
 
     Ok(tz)
+}
+
+pub(crate) fn parse_temporal_time_zone_value(ctx: &Ctx<'_>, value: &Value<'_>) -> Result<TimeZone> {
+    if let Some(obj) = value.as_object() {
+        if let Some(cls) = Class::<ZonedDateTime>::from_object(obj) {
+            let zdt = cls.borrow().clone();
+            return Ok(zdt.into_inner().time_zone().clone());
+        }
+    }
+
+    let str = value
+        .as_string()
+        .and_then(|s| s.to_string().ok())
+        .or_throw_type(ctx, "Cannot convert value to string")?;
+
+    parse_temporal_time_zone(ctx, Some(&str))
 }
 
 fn parse_offset_seconds(s: &str, with_seconds: bool) -> Option<i32> {

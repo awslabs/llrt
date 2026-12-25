@@ -64,7 +64,7 @@ llrt_numbers = { workspace = true }
 llrt_utils = { workspace = true, default-features = true, features = ["all"] }
 once_cell = { version = "1", features = ["std"], default-features = false }
 phf = { version = "0.14", default-features = false }
-quick-xml = { version = "0.42", default-features = false }
+quick-xml = { version = "0.43", default-features = false }
 rand = { version = "0.10", features = [
   "alloc",
   "thread_rng",

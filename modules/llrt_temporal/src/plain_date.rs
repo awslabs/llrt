@@ -16,14 +16,14 @@ use rquickjs::{
 };
 
 use crate::utils::date::{fill_from_iter, DateExt};
-use crate::utils::time_zone::parse_temporal_time_zone;
+use crate::utils::time_zone::parse_temporal_time_zone_value;
 use crate::utils::{get_overflow, parse_temporal_calendar};
 
 use super::calendar::{split_calendar_annotation, Calendar, CalendarDateFields, CalendarOps};
 use super::duration::Duration;
 use super::plain_date_time::PlainDateTime;
+use super::plain_time::{time_or_midnight, PlainTime};
 use super::zoned_date_time::ZonedDateTime;
-use super::{extract_time, extract_time_and_timezone};
 
 #[derive(Clone, JsLifetime, Trace)]
 #[rquickjs::class]
@@ -107,7 +107,7 @@ impl PlainDate {
     }
 
     fn to_plain_date_time(&self, ctx: Ctx<'_>, value: Opt<Value<'_>>) -> Result<PlainDateTime> {
-        let time = extract_time(&ctx, &value.0)?;
+        let time = time_or_midnight(&ctx, value.0.as_ref())?;
         let dt = DateTime::from_parts(self.inner, time);
         let ca = self.ca.clone();
         Ok(PlainDateTime::new_object(dt, ca))
@@ -120,10 +120,23 @@ impl PlainDate {
     }
 
     fn to_zoned_date_time(&self, ctx: Ctx<'_>, value: Value<'_>) -> Result<ZonedDateTime> {
-        let (time, tz) = extract_time_and_timezone(&ctx, &value)?;
-        let tz = parse_temporal_time_zone(&ctx, Some(&tz))?;
-        let zoned = match time {
-            Some(time) => DateTime::from_parts(self.inner, time).to_zoned_datetime(tz),
+        let (tz, time) = if let Some(obj) = value.as_object() {
+            let time_zone = obj.get::<_, Value>("timeZone")?;
+            if time_zone.is_undefined() {
+                (parse_temporal_time_zone_value(&ctx, &value)?, None)
+            } else {
+                let tz = parse_temporal_time_zone_value(&ctx, &time_zone)?;
+                let time = obj.get::<_, Value>("plainTime")?;
+                (tz, Some(time))
+            }
+        } else {
+            (parse_temporal_time_zone_value(&ctx, &value)?, None)
+        };
+        let zoned = match time.filter(|time| !time.is_undefined()) {
+            Some(time) => {
+                let pt = PlainTime::from(ctx.clone(), time, Opt(None))?;
+                DateTime::from_parts(self.inner, pt.into_inner()).to_zoned_datetime(tz)
+            },
             None => self.inner.to_zoned_datetime(tz),
         }
         .or_throw_range(&ctx, "")?;
@@ -149,6 +162,12 @@ impl PlainDate {
             .inner
             .date_with_calendar(&ctx, &info, &self.ca, options.0.as_ref())?;
         let ca = self.ca.clone();
+        Ok(Self { inner: date, ca })
+    }
+
+    fn with_calendar(&self, ctx: Ctx<'_>, calendar: Value<'_>) -> Result<Self> {
+        let date = self.inner;
+        let ca = Calendar::from_value(&ctx, &calendar)?;
         Ok(Self { inner: date, ca })
     }
 
@@ -239,6 +258,10 @@ impl PlainDate {
 }
 
 impl PlainDate {
+    pub(crate) fn calendar(&self) -> &Calendar {
+        &self.ca
+    }
+
     fn fill_object<'js>(ctx: &Ctx<'js>, args: &Rest<Value<'js>>) -> Result<Object<'js>> {
         let obj = Object::new(ctx.clone())?;
         let mut iter = args.0.iter().cloned();
@@ -253,13 +276,11 @@ impl PlainDate {
         }
         if let Some(cls) = Class::<PlainDateTime>::from_object(obj) {
             let _ = get_overflow(ctx, options)?;
-            let pdt = cls.borrow().clone();
-            return Ok(pdt.to_plain_date());
+            return Ok(cls.borrow().to_plain_date());
         }
         if let Some(cls) = Class::<ZonedDateTime>::from_object(obj) {
             let _ = get_overflow(ctx, options)?;
-            let zdt = cls.borrow().clone();
-            return Ok(zdt.to_plain_date());
+            return Ok(cls.borrow().to_plain_date());
         }
         let ca = Calendar::from_object(ctx, obj)?;
         let date = Date::from_object_with_calendar(ctx, obj, &ca, options)?;

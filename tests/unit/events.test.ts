@@ -111,6 +111,33 @@ describe("EventEmitter", () => {
   });
 });
 
+describe("EventEmitter listeners API", () => {
+  it("should return listeners, rawListeners and honor listenerCount listener arg", () => {
+    const ee = new EventEmitter();
+    const a = () => {};
+    const b = () => {};
+    ee.on("x", a);
+    ee.once("x", b);
+    ee.on("x", a);
+    expect(ee.listeners("x").length).toBe(3);
+    expect(ee.listeners("x")[0]).toBe(a);
+    expect(ee.rawListeners("x").length).toBe(3);
+    expect(ee.listeners("none")).toEqual([]);
+    expect(ee.listenerCount("x")).toBe(3);
+    expect(ee.listenerCount("x", a)).toBe(2);
+    expect(ee.listenerCount("x", b)).toBe(1);
+  });
+
+  it("should get and set max listeners", () => {
+    const ee = new EventEmitter();
+    expect(ee.getMaxListeners()).toBe(10);
+    expect(ee.setMaxListeners(20)).toBe(ee);
+    expect(ee.getMaxListeners()).toBe(20);
+    expect(new EventEmitter().getMaxListeners()).toBe(10);
+    expect(() => ee.setMaxListeners(-1)).toThrow(RangeError);
+  });
+});
+
 describe("AbortSignal & AbortController", () => {
   it("should set abort reason on AbortSignal", () => {
     const abortController = new AbortController();
