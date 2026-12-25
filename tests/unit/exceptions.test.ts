@@ -111,3 +111,61 @@ describe("DOMException('abc', 'def')", () => {
     }
   });
 });
+
+describe("Error.prototype.stack", () => {
+  // Methods, because the bundler can rename plain functions
+  const thrower = {
+    throwError() {
+      throw new Error("abc");
+    },
+    throwNative() {
+      (null as any).x;
+    },
+    throwSubclass() {
+      class CustomError extends Error {}
+      throw new CustomError("abc");
+    },
+    throwDOMException() {
+      throw new DOMException("abc", "AbortError");
+    },
+  };
+
+  const names = Object.keys(thrower) as (keyof typeof thrower)[];
+  for (const name of names) {
+    it(`${name}() should have a stack with the function and line`, () => {
+      let error: any;
+      try {
+        thrower[name]();
+      } catch (e) {
+        error = e;
+      }
+      expect(error.stack).toMatch(
+        new RegExp(`at .*${name} \\(.*exceptions\\.test\\.\\w+:\\d+`)
+      );
+    });
+  }
+
+  it("should be undefined for an object that is not an error", () => {
+    expect(Object.create(Error.prototype).stack).toBeUndefined();
+  });
+
+  it("should be assignable", () => {
+    const error = new Error("abc");
+    error.stack = "def";
+    expect(error.stack).toEqual("def");
+  });
+
+  it("should allow Error.prepareStackTrace to return a non-string", () => {
+    const original = Error.prepareStackTrace;
+    let error: any;
+    Error.prepareStackTrace = (_, callSites) => callSites;
+    try {
+      structuredClone(() => {});
+    } catch (e) {
+      error = e;
+    } finally {
+      Error.prepareStackTrace = original;
+    }
+    expect(error.name).toEqual("DataCloneError");
+  });
+});
