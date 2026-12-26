@@ -1,5 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+mod helpers;
+#[cfg(test)]
+mod helpers_tests;
 mod style_text;
 #[cfg(test)]
 mod tests;
@@ -13,6 +16,7 @@ use llrt_utils::{
     class::CUSTOM_INSPECT_SYMBOL_DESCRIPTION,
     module::{export_default, ModuleInfo},
     object::ObjectExt,
+    primordials::{BasePrimordials, Primordial},
 };
 use rquickjs::{
     function::{Func, Opt, Rest},
@@ -57,6 +61,9 @@ impl ModuleDef for UtilModule {
         declare.declare(stringify!(inherits))?;
         declare.declare(stringify!(styleText))?;
         declare.declare(stringify!(inspect))?;
+        declare.declare(stringify!(promisify))?;
+        declare.declare(stringify!(callbackify))?;
+        declare.declare(stringify!(deprecate))?;
         declare.declare("default")?;
         Ok(())
     }
@@ -87,6 +94,21 @@ impl ModuleDef for UtilModule {
             inspect_fn.set("custom", inspect_custom)?;
             default.set("inspect", inspect_fn)?;
 
+            let promisify_fn =
+                Function::new(ctx.clone(), helpers::promisify)?.with_name("promisify")?;
+            let promisify_custom =
+                Symbol::new_global(ctx.clone(), helpers::PROMISIFY_CUSTOM_SYMBOL_DESCRIPTION)?;
+            promisify_fn.set("custom", promisify_custom)?;
+            default.set("promisify", promisify_fn)?;
+            default.set(
+                "callbackify",
+                Function::new(ctx.clone(), helpers::callbackify)?.with_name("callbackify")?,
+            )?;
+            default.set(
+                "deprecate",
+                Function::new(ctx.clone(), helpers::deprecate)?.with_name("deprecate")?,
+            )?;
+
             Ok(())
         })
     }
@@ -108,6 +130,9 @@ pub fn init(ctx: &Ctx<'_>) -> Result<()> {
     Class::<TextDecoder>::define(&globals)?;
     Class::<TextEncoderStream>::define(&globals)?;
     Class::<TextDecoderStream>::define(&globals)?;
+
+    BasePrimordials::init(ctx)?;
+    helpers::UtilPrimordials::init(ctx)?;
 
     Ok(())
 }
