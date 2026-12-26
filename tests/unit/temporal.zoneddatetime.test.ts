@@ -240,6 +240,14 @@ describe("Static methods", () => {
         Temporal.ZonedDateTime.from(zdt, { offset: "use" }).equals(zdt)
       ).toBe(true);
     });
+
+    it("accepts hour-only offsets in property bags", () => {
+      const zdt = Temporal.ZonedDateTime.from(
+        { year: 2021, month: 8, day: 19, timeZone: "UTC", offset: "+01" },
+        { offset: "use" }
+      );
+      expect(zdt.toInstant().toString()).toBe("2021-08-18T23:00:00Z");
+    });
   });
 });
 
