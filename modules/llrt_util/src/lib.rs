@@ -16,6 +16,7 @@ use llrt_utils::{
     class::CUSTOM_INSPECT_SYMBOL_DESCRIPTION,
     module::{export_default, ModuleInfo},
     object::ObjectExt,
+    primordials::{BasePrimordials, Primordial},
 };
 use rquickjs::{
     function::{Func, Opt, Rest},
@@ -129,6 +130,9 @@ pub fn init(ctx: &Ctx<'_>) -> Result<()> {
     Class::<TextDecoder>::define(&globals)?;
     Class::<TextEncoderStream>::define(&globals)?;
     Class::<TextDecoderStream>::define(&globals)?;
+
+    BasePrimordials::init(ctx)?;
+    helpers::UtilPrimordials::init(ctx)?;
 
     Ok(())
 }
