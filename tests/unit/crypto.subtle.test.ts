@@ -2599,3 +2599,32 @@ fullCrypto("SubtileCrypto wrap/unwrap", () => {
     }
   }, 30000);
 });
+
+describe("SubtleCrypto preparation failures", () => {
+  it("rejects with the original error after another exception is caught", async () => {
+    const promise = crypto.subtle.digest("SHA256", new Uint8Array(1));
+    try {
+      // Deliberately throw while the digest promise is still pending.
+      // @ts-expect-error null is not an object
+      null.x;
+    } catch {}
+
+    const error = await promise.catch((reason) => reason);
+    expect(error).toBeInstanceOf(DOMException);
+    expect((error as DOMException).name).toBe("NotSupportedError");
+  });
+
+  it("settles every promise when several fail at once", async () => {
+    const results = await Promise.allSettled([
+      crypto.subtle.digest("a", new Uint8Array(1)),
+      crypto.subtle.digest("b", new Uint8Array(1)),
+    ]);
+
+    for (const result of results) {
+      expect(result.status).toBe("rejected");
+      expect((result as PromiseRejectedResult).reason).toBeInstanceOf(
+        DOMException
+      );
+    }
+  });
+});

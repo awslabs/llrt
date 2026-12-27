@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use llrt_utils::bytes::ObjectBytes;
-use rquickjs::{Array, Class, Ctx, FromJs, Result, Value};
+use rquickjs::{Array, CatchResultExt, Class, Ctx, FromJs, Result, Value};
 
 use super::import_key::import_key;
 use super::{
@@ -23,10 +23,16 @@ pub fn subtle_derive_key<'js>(
     extractable: bool,
     key_usages: Array<'js>,
 ) -> impl Future<Output = Result<Class<'js, CryptoKey<'js>>>> + 'js {
-    let prepared = prepare_derive_key(&ctx, algorithm, derived_key_algorithm, key_usages);
+    // Capture a preparation failure as a value while the context is still here: the
+    // pending exception can be replaced or cleared before the future is polled, and
+    // the rejection would then carry an uninitialized value.
+    let prepared = prepare_derive_key(&ctx, algorithm, derived_key_algorithm, key_usages).catch(&ctx);
 
     async move {
-        let (algorithm, key_algorithm, derived_key_algorithm, key_usages) = prepared?;
+        let (algorithm, key_algorithm, derived_key_algorithm, key_usages) = match prepared {
+            Ok(value) => value,
+            Err(err) => return Err(err.throw(&ctx)),
+        };
 
         derive_key(
             &ctx,

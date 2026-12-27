@@ -3,7 +3,7 @@ use std::{future::Future, str::FromStr};
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 use llrt_utils::bytes::ObjectBytes;
-use rquickjs::{ArrayBuffer, Ctx, Exception, Object, Result, Value};
+use rquickjs::{ArrayBuffer, CatchResultExt, Ctx, Exception, Object, Result, Value};
 use sha3::{Digest, Sha3_256, Sha3_384, Sha3_512};
 
 use crate::{
@@ -68,10 +68,16 @@ pub fn subtle_digest<'js>(
     data: ObjectBytes<'js>,
 ) -> impl Future<Output = Result<ArrayBuffer<'js>>> + 'js {
     // Snapshot inputs synchronously so mutating/detaching the buffer after the call can't affect the result (WPT digest.https.any.js).
-    let prepared = prepare_digest(&ctx, algorithm, data);
+    // Capture a preparation failure as a value while the context is still here: the
+    // pending exception can be replaced or cleared before the future is polled, and
+    // the rejection would then carry an uninitialized value.
+    let prepared = prepare_digest(&ctx, algorithm, data).catch(&ctx);
 
     async move {
-        let (algorithm, input) = prepared?;
+        let (algorithm, input) = match prepared {
+            Ok(value) => value,
+            Err(err) => return Err(err.throw(&ctx)),
+        };
         let bytes = match algorithm {
             DigestAlgorithm::Fixed(hash) => digest(&hash, &input),
             DigestAlgorithm::Sha3_256 => Sha3_256::digest(&input).to_vec(),
