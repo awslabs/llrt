@@ -30,6 +30,19 @@ describe("JSON Parsing", () => {
     }).toThrow();
   });
 
+  it("should call the reviver", () => {
+    const text = '{"date":"2024-01-02T03:04:05.000Z","list":[1,2],"drop":1}';
+    const parsedData = JSON.parse(text, (key, value) => {
+      if (key === "date") return new Date(value);
+      if (key === "drop") return undefined;
+      return typeof value === "number" ? value * 2 : value;
+    });
+    expect(parsedData).toStrictEqual({
+      date: new Date("2024-01-02T03:04:05.000Z"),
+      list: [2, 4],
+    });
+  });
+
   it("should parse JSON with nested structures", () => {
     const parsedData = JSON.parse(
       '{"name": "John", "age": 25, "address": {"city": "New York", "zip": "10001"}}'
