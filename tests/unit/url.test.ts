@@ -92,6 +92,13 @@ describe("URL class", () => {
     expect(url.toString()).toEqual("https://www.example.com/base");
   });
 
+  it("should accept a URL object as base", () => {
+    const base = new URL("https://www.example.com/a/b");
+    expect(new URL("/c", base).href).toEqual("https://www.example.com/c");
+    expect(URL.parse("c", base).href).toEqual("https://www.example.com/a/c");
+    expect(URL.canParse("/c", base)).toEqual(true);
+  });
+
   it("should throw an error for an invalid URL", () => {
     expect(() => {
       new URL("not-a-url");
