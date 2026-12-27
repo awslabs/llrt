@@ -259,7 +259,7 @@ declare module "url" {
      * `converted to a string` first.
      * @param base The base URL to resolve against if the `input` is not absolute. If `base` is not a string, it is `converted to a string` first.
      */
-    static canParse(input: string, base?: string): boolean;
+    static canParse(input: string, base?: string | URL): boolean;
     /**
      * Parses a string as a URL. If `base` is provided, it will be used as the base URL for the purpose of resolving non-absolute `input` URLs.
      * Returns `null` if `input` is not a valid.
@@ -267,7 +267,7 @@ declare module "url" {
      * `converted to a string` first.
      * @param base The base URL to resolve against if the `input` is not absolute. If `base` is not a string, it is `converted to a string` first.
      */
-    static parse(input: string, base?: string): URL | null;
+    static parse(input: string, base?: string | URL): URL | null;
     constructor(
       input: string | { toString: () => string },
       base?: string | URL
