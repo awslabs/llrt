@@ -156,15 +156,36 @@ impl DateFields {
 }
 
 impl TimeFields {
-    pub(crate) fn read(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<Self> {
-        Ok(Self {
+    pub(crate) fn read(
+        ctx: &Ctx<'_>,
+        obj: &Object<'_>,
+        require_at_least_one: bool,
+    ) -> Result<Self> {
+        let fields = Self {
             hour: integer_field(ctx, obj, "hour", false)?,
             microsecond: integer_field(ctx, obj, "microsecond", false)?,
             millisecond: integer_field(ctx, obj, "millisecond", false)?,
             minute: integer_field(ctx, obj, "minute", false)?,
             nanosecond: integer_field(ctx, obj, "nanosecond", false)?,
             second: integer_field(ctx, obj, "second", false)?,
-        })
+        };
+        if require_at_least_one {
+            fields.require_partial(ctx)?;
+        }
+        Ok(fields)
+    }
+
+    fn require_partial(&self, ctx: &Ctx<'_>) -> Result<()> {
+        if self.hour.is_none()
+            && self.microsecond.is_none()
+            && self.millisecond.is_none()
+            && self.minute.is_none()
+            && self.nanosecond.is_none()
+            && self.second.is_none()
+        {
+            return Err(Exception::throw_type(ctx, "No supported fields provided"));
+        }
+        Ok(())
     }
 
     pub(crate) fn resolve(&self, ctx: &Ctx<'_>, org: Time, opt: Overflow) -> Result<Time> {

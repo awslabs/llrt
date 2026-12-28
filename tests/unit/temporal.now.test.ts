@@ -24,6 +24,16 @@ describe("Temporal.Now", () => {
       const obj = Temporal.Now.zonedDateTimeISO();
       expect(obj).toBeInstanceOf(Temporal.ZonedDateTime);
     });
+
+    it("extracts time zones from strings", () => {
+      for (const [input, expected] of [
+        ["+01", "+01:00"],
+        ["2021-08-19T17:30+01:00[u-ca=iso8601]", "+01:00"],
+        ["2021-08-19T17:30-08:00[America/Vancouver]", "America/Vancouver"],
+      ]) {
+        expect(Temporal.Now.zonedDateTimeISO(input).timeZoneId).toBe(expected);
+      }
+    });
   });
 
   describe("properties", () => {
