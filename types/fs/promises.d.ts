@@ -16,15 +16,7 @@ declare module "fs/promises" {
   } from "fs";
 
   export type FileSystemFlags =
-    | "a"
-    | "ax"
-    | "a+"
-    | "r"
-    | "r+"
-    | "w"
-    | "wx"
-    | "w+"
-    | "wx+";
+    "a" | "ax" | "a+" | "ax+" | "r" | "r+" | "w" | "wx" | "w+" | "wx+";
 
   interface FileReadResult<T extends QuickJS.ArrayBufferView> {
     bytesRead: number;
@@ -449,6 +441,10 @@ declare module "fs/promises" {
    *
    * The `encoding` option is ignored if `data` is a buffer.
    *
+   * If `options` is a string, then it specifies the encoding.
+   *
+   * The `flag` option defaults to `'w'`. Use `'a'` to append to the file, or `'wx'` to fail if the file exists.
+   *
    * It is unsafe to use `fsPromises.writeFile()` multiple times on the same file
    * without waiting for the promise to be settled.
    *
@@ -469,9 +465,12 @@ declare module "fs/promises" {
       | SharedArrayBuffer,
     options?:
       | {
+          encoding?: BufferEncoding | null | undefined;
+          flag?: FileSystemFlags | undefined;
           mode?: Mode | undefined;
         }
-      | undefined
+      | BufferEncoding
+      | null
   ): Promise<void>;
 
   /**
