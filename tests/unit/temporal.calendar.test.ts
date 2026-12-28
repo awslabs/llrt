@@ -120,6 +120,76 @@ describe("Temporal calendars", () => {
     );
   });
 
+  it("replaces only the calendar with withCalendar()", () => {
+    const date = Temporal.PlainDate.from("2024-03-10");
+    const dateTime = Temporal.PlainDateTime.from("2024-03-10T12:34:56");
+    const zoned = Temporal.ZonedDateTime.from(
+      "2024-03-10T12:34:56+09:00[Asia/Tokyo]"
+    );
+
+    for (const value of [date, dateTime, zoned]) {
+      const changed = value.withCalendar("gregorian");
+      expect(changed).not.toBe(value);
+      expect(changed.calendarId).toBe("gregory");
+      expect(changed.toString()).toBe(value.toString());
+      expect(value.calendarId).toBe("iso8601");
+    }
+
+    expect(dateTime.withCalendar("gregory").hour).toBe(dateTime.hour);
+    const changedZoned = zoned.withCalendar("gregory");
+    expect(changedZoned.epochNanoseconds).toBe(zoned.epochNanoseconds);
+    expect(changedZoned.timeZoneId).toBe(zoned.timeZoneId);
+    expect(date.withCalendar("Gregorian").calendarId).toBe("gregory");
+  });
+
+  it("validates calendars passed to withCalendar()", () => {
+    const values = [
+      Temporal.PlainDate.from("2024-03-10"),
+      Temporal.PlainDateTime.from("2024-03-10T12:34:56"),
+      Temporal.ZonedDateTime.from("2024-03-10T12:34:56[UTC]"),
+    ];
+
+    for (const value of values) {
+      expect(() => value.withCalendar("unknown")).toThrow(RangeError);
+      expect(() => value.withCalendar()).toThrow(TypeError);
+    }
+  });
+
+  it("accepts Temporal strings and objects as calendars", () => {
+    const values = [
+      Temporal.PlainDate.from("2024-03-10"),
+      Temporal.PlainDateTime.from("2024-03-10T12:34:56"),
+      Temporal.ZonedDateTime.from("2024-03-10T12:34:56[UTC]"),
+    ];
+    const calendarObjects = [
+      Temporal.PlainDate.from("2024-03-10[u-ca=gregory]"),
+      Temporal.PlainDateTime.from("2024-03-10T12:00[u-ca=gregory]"),
+      Temporal.ZonedDateTime.from("2024-03-10T12:00[UTC][u-ca=gregory]"),
+    ];
+    for (const value of values) {
+      expect(value.withCalendar("T11:30[u-ca=gregory]").calendarId).toBe(
+        "gregory"
+      );
+      expect(value.withCalendar("2024-03-10[u-ca=gregory]").calendarId).toBe(
+        "gregory"
+      );
+      expect(value.withCalendar("T11:30[!u-ca=gregory]").calendarId).toBe(
+        "gregory"
+      );
+      expect(value.withCalendar("T11:30").calendarId).toBe("iso8601");
+      for (const calendar of calendarObjects) {
+        expect(value.withCalendar(calendar).calendarId).toBe("gregory");
+      }
+      expect(() => value.withCalendar("T99:99[u-ca=gregory]")).toThrow(
+        RangeError
+      );
+      expect(() => value.withCalendar("bad[u-ca=gregory]")).toThrow(RangeError);
+      expect(() => value.withCalendar({ calendar: "gregory" })).toThrow(
+        TypeError
+      );
+    }
+  });
+
   it("uses ICU era and month-code data", () => {
     const buddhist = new Temporal.PlainDate(2024, 3, 10, "buddhist");
     expect([buddhist.year, buddhist.era, buddhist.eraYear]).toEqual([
