@@ -1681,3 +1681,58 @@ describe("File class", () => {
     expect(file).toBeInstanceOf(Blob);
   });
 });
+
+describe("indexOf", () => {
+  it("should find a string needle", () => {
+    const buffer = Buffer.from("abcabc");
+    expect(buffer.indexOf("b")).toEqual(1);
+    expect(buffer.indexOf("bc")).toEqual(1);
+    expect(buffer.indexOf("b", 2)).toEqual(4);
+    expect(buffer.indexOf("z")).toEqual(-1);
+  });
+
+  it("should find a buffer needle", () => {
+    const buffer = Buffer.from("abcabc");
+    expect(buffer.indexOf(Buffer.from("ca"))).toEqual(2);
+    expect(buffer.indexOf(Buffer.from("zz"))).toEqual(-1);
+  });
+
+  it("should find a number needle", () => {
+    expect(Buffer.from([1, 2, 3]).indexOf(2)).toEqual(1);
+    expect(Buffer.from([1, 2, 3]).indexOf(4)).toEqual(-1);
+  });
+
+  it("should honour a negative byte offset", () => {
+    expect(Buffer.from("abcabc").indexOf("b", -2)).toEqual(4);
+  });
+
+  it("should return 0 for an empty needle", () => {
+    expect(Buffer.from("abcabc").indexOf("")).toEqual(0);
+    expect(Buffer.from("abcabc").indexOf("", 3)).toEqual(3);
+  });
+});
+
+describe("lastIndexOf", () => {
+  it("should find the last occurrence", () => {
+    const buffer = Buffer.from("abcabc");
+    expect(buffer.lastIndexOf("b")).toEqual(4);
+    expect(buffer.lastIndexOf("b", 3)).toEqual(1);
+    expect(buffer.lastIndexOf(Buffer.from("ab"))).toEqual(3);
+    expect(buffer.lastIndexOf("z")).toEqual(-1);
+  });
+});
+
+describe("includes", () => {
+  it("should report whether the needle is present", () => {
+    const buffer = Buffer.from("abcabc");
+    expect(buffer.includes("bc")).toEqual(true);
+    expect(buffer.includes(Buffer.from("bc"))).toEqual(true);
+    expect(buffer.includes("zz")).toEqual(false);
+    expect(buffer.includes(Buffer.from("zz"))).toEqual(false);
+  });
+
+  it("should search from the given byte offset", () => {
+    expect(Buffer.from("abcabc").includes("b", 2)).toEqual(true);
+    expect(Buffer.from("abcabc").includes("b", 5)).toEqual(false);
+  });
+});

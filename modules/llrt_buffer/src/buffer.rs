@@ -870,6 +870,125 @@ fn shifted_bytes(mut val: u64, bits: u8, endian: Endian) -> Vec<u8> {
     bytes
 }
 
+fn get_search_needle<'js>(
+    ctx: &Ctx<'js>,
+    needle: &Value<'js>,
+    encoding: Option<&str>,
+) -> Result<Vec<u8>> {
+    if let Some(number) = needle.as_number() {
+        return Ok(vec![(number as i64 & 0xFF) as u8]);
+    }
+
+    if let Some(string) = needle.as_string() {
+        let encoder = Encoder::for_buffer_optional(ctx, encoding)?;
+        return encoder
+            .decode_from_string(string.to_string()?)
+            .or_throw(ctx);
+    }
+
+    if let Some(object) = needle.as_object() {
+        if object.is_array() {
+            return Ok(get_array_bytes(needle, 0, None)?.unwrap_or_default());
+        }
+        let object_bytes = ObjectBytes::from(ctx, object)?;
+        if let Some((array_buffer, byte_length, byte_offset)) = object_bytes.get_array_buffer()? {
+            return Ok(resolve_view_bytes(ctx, array_buffer, byte_length, byte_offset)?.to_vec());
+        }
+    }
+
+    Err(Exception::throw_type(
+        ctx,
+        "The \"value\" argument must be of type string or an instance of Buffer, TypedArray, or DataView",
+    ))
+}
+
+fn find_forward(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(start.min(haystack.len()));
+    }
+    if start >= haystack.len() || needle.len() > haystack.len() - start {
+        return None;
+    }
+    haystack[start..]
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .map(|index| index + start)
+}
+
+fn find_backward(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(start.min(haystack.len()));
+    }
+    if needle.len() > haystack.len() {
+        return None;
+    }
+    let last_start = (haystack.len() - needle.len()).min(start);
+    (0..=last_start)
+        .rev()
+        .find(|&index| haystack[index..index + needle.len()] == *needle)
+}
+
+fn forward_offset(offset: Option<isize>, len: usize) -> usize {
+    match offset {
+        Some(offset) if offset < 0 => (len as isize + offset).max(0) as usize,
+        Some(offset) => offset as usize,
+        None => 0,
+    }
+}
+
+fn backward_offset(offset: Option<isize>, len: usize) -> usize {
+    match offset {
+        Some(offset) if offset < 0 => (len as isize + offset).max(0) as usize,
+        Some(offset) => (offset as usize).min(len),
+        None => len,
+    }
+}
+
+fn index_of<'js>(
+    this: This<Object<'js>>,
+    ctx: Ctx<'js>,
+    needle: Value<'js>,
+    offset: Opt<isize>,
+    encoding: Opt<String>,
+) -> Result<i32> {
+    let typed_array = TypedArray::<u8>::from_object(this.0)?;
+    let haystack: &[u8] = unsafe { typed_array.as_slice() };
+    let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
+    let start = forward_offset(offset.0, haystack.len());
+
+    Ok(find_forward(haystack, &needle, start).map_or(-1, |index| index as i32))
+}
+
+fn last_index_of<'js>(
+    this: This<Object<'js>>,
+    ctx: Ctx<'js>,
+    needle: Value<'js>,
+    offset: Opt<isize>,
+    encoding: Opt<String>,
+) -> Result<i32> {
+    let typed_array = TypedArray::<u8>::from_object(this.0)?;
+    let haystack: &[u8] = unsafe { typed_array.as_slice() };
+    let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
+    let start = backward_offset(offset.0, haystack.len());
+
+    Ok(find_backward(haystack, &needle, start).map_or(-1, |index| index as i32))
+}
+
+fn includes<'js>(
+    this: This<Object<'js>>,
+    ctx: Ctx<'js>,
+    needle: Value<'js>,
+    offset: Opt<isize>,
+    encoding: Opt<String>,
+) -> Result<bool> {
+    let typed_array = TypedArray::<u8>::from_object(this.0)?;
+    let haystack: &[u8] = unsafe { typed_array.as_slice() };
+    let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
+    let start = forward_offset(offset.0, haystack.len());
+
+    Ok(find_forward(haystack, &needle, start).is_some())
+}
+
 pub(crate) fn set_prototype<'js>(ctx: &Ctx<'js>, constructor: Object<'js>) -> Result<()> {
     let _ = &constructor.set("alloc", Func::from(alloc))?;
     let _ = &constructor.set("allocUnsafe", Func::from(alloc_unsafe))?;
@@ -885,6 +1004,9 @@ pub(crate) fn set_prototype<'js>(ctx: &Ctx<'js>, constructor: Object<'js>) -> Re
     prototype.set("subarray", Func::from(subarray))?;
     prototype.set(PredefinedAtom::ToString, Func::from(to_string))?;
     prototype.set("write", Func::from(write))?;
+    prototype.set("indexOf", Func::from(index_of))?;
+    prototype.set("lastIndexOf", Func::from(last_index_of))?;
+    prototype.set("includes", Func::from(includes))?;
 
     // Set all write and read methods
     for kind in NumberKind::iter() {
@@ -1039,6 +1161,53 @@ mod tests {
                 .unwrap();
                 let result = call_test::<i32, _>(&ctx, &module, (data,)).await;
                 assert_eq!(result, 0x01020304);
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_search_methods() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<BufferModule>(ctx.clone(), "buffer")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import { Buffer } from 'buffer';
+
+                        export async function test() {
+                            const b = Buffer.from("abcabc");
+                            return [
+                                b.indexOf("b"),
+                                b.indexOf("b", 2),
+                                b.indexOf(Buffer.from("ca")),
+                                b.indexOf("", 3),
+                                b.indexOf("z"),
+                                b.indexOf("b", -2),
+                                b.lastIndexOf("b"),
+                                b.lastIndexOf("b", 3),
+                                b.lastIndexOf(Buffer.from("ab")),
+                                b.lastIndexOf("z"),
+                                b.includes("bc"),
+                                b.includes(Buffer.from("zz")),
+                                b.includes("b", 2),
+                                Buffer.from([1, 2, 3]).indexOf(2),
+                                Buffer.from("héllo").indexOf("é"),
+                                b.indexOf("b", 0, "utf8"),
+                            ].join(",");
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(result, "1,4,2,3,-1,4,4,1,3,-1,true,false,true,1,1,1");
             })
         })
         .await;
