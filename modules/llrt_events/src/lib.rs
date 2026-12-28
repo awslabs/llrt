@@ -17,8 +17,8 @@ use rquickjs::{
     class::{JsClass, Trace, Tracer},
     module::{Declarations, Exports, ModuleDef},
     prelude::{Func, Opt, Rest, This},
-    CatchResultExt, Class, Ctx, Function, JsLifetime, Object, Result, String as JsString, Symbol,
-    Value,
+    CatchResultExt, Class, Ctx, Exception, Function, JsLifetime, Object, Result,
+    String as JsString, Symbol, Value,
 };
 use tracing::trace;
 
@@ -69,6 +69,11 @@ pub type Events<'js> = Arc<RwLock<EventList<'js>>>;
 /// Get the hidden symbol used to store the event list on JS objects.
 fn events_symbol<'js>(ctx: &Ctx<'js>) -> Result<Symbol<'js>> {
     Symbol::new_global(ctx.clone(), "__ee")
+}
+
+/// Get the hidden symbol used to store the max listeners value on JS objects.
+fn max_listeners_symbol<'js>(ctx: &Ctx<'js>) -> Result<Symbol<'js>> {
+    Symbol::new_global(ctx.clone(), "__ee_max")
 }
 
 /// Convert a Class into an Object for use with Emitter methods.
@@ -198,6 +203,10 @@ where
         proto.set("addListener", on)?;
         proto.set("removeListener", off)?;
         proto.set("listenerCount", Func::from(Self::listener_count))?;
+        proto.set("listeners", Func::from(Self::listeners))?;
+        proto.set("rawListeners", Func::from(Self::listeners))?;
+        proto.set("setMaxListeners", Func::from(Self::set_max_listeners))?;
+        proto.set("getMaxListeners", Func::from(Self::get_max_listeners))?;
         proto.set("removeAllListeners", Func::from(Self::remove_all_listeners))?;
 
         Ok(proto)
@@ -484,14 +493,58 @@ where
         Ok(names)
     }
 
-    fn listener_count(this: This<Object<'js>>, ctx: Ctx<'js>, event: Value<'js>) -> Result<usize> {
+    fn listener_count(
+        this: This<Object<'js>>,
+        ctx: Ctx<'js>,
+        event: Value<'js>,
+        listener: Opt<Value<'js>>,
+    ) -> Result<usize> {
         let events = Self::resolve_events_from(&ctx, &this)?;
         let key = EventKey::from_value(&ctx, event)?;
         let events = events.read().or_throw(&ctx)?;
-        Ok(events
-            .iter()
-            .find(|(k, _)| k == &key)
-            .map_or(0, |(_, items)| items.len()))
+        let items = events.iter().find(|(k, _)| k == &key).map(|(_, i)| i);
+        Ok(match (items, listener.0.and_then(|l| l.into_function())) {
+            (None, _) => 0,
+            (Some(items), None) => items.len(),
+            (Some(items), Some(func)) => items.iter().filter(|i| i.callback == func).count(),
+        })
+    }
+
+    /// Returns a copy of the listeners array for the event. `once` wrappers are not
+    /// exposed, so `rawListeners` shares this implementation.
+    fn listeners(
+        this: This<Object<'js>>,
+        ctx: Ctx<'js>,
+        event: Value<'js>,
+    ) -> Result<Vec<Function<'js>>> {
+        let events = Self::resolve_events_from(&ctx, &this)?;
+        let key = EventKey::from_value(&ctx, event)?;
+        Ok(find_all_listeners(events, key))
+    }
+
+    fn set_max_listeners(
+        this: This<Object<'js>>,
+        ctx: Ctx<'js>,
+        n: Value<'js>,
+    ) -> Result<Object<'js>> {
+        let valid = n.as_number().filter(|n| !n.is_nan() && *n >= 0.0);
+        let Some(n) = valid else {
+            return Err(Exception::throw_range(
+                &ctx,
+                "The value of \"n\" is out of range. It must be a non-negative number",
+            ));
+        };
+        this.set(max_listeners_symbol(&ctx)?, n)?;
+        Ok(this.0)
+    }
+
+    fn get_max_listeners(this: This<Object<'js>>, ctx: Ctx<'js>) -> Result<Value<'js>> {
+        let value: Value<'js> = this.get(max_listeners_symbol(&ctx)?)?;
+        if value.is_number() {
+            Ok(value)
+        } else {
+            Ok(Value::new_int(ctx, 10))
+        }
     }
 
     fn remove_all_listeners(
@@ -576,4 +629,60 @@ pub fn init(ctx: &Ctx<'_>) -> Result<()> {
     EventTarget::add_event_target_prototype(ctx)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use llrt_test::{call_test, test_async_with, ModuleEvaluator};
+
+    use crate::EventsModule;
+
+    #[tokio::test]
+    async fn listeners_and_max_listeners() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<EventsModule>(ctx.clone(), "events")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import EventEmitter from 'events';
+
+                        export async function test() {
+                            const ee = new EventEmitter();
+                            const a = () => {};
+                            const b = () => {};
+                            ee.on('x', a);
+                            ee.once('x', b);
+                            ee.on('x', a);
+                            const ls = ee.listeners('x');
+                            const raw = ee.rawListeners('x');
+                            const ret = ee.setMaxListeners(20);
+                            let threw = false;
+                            try { ee.setMaxListeners(-1); } catch (e) { threw = e instanceof RangeError; }
+                            return JSON.stringify([
+                                ls.length, ls[0] === a, ls[1] === b, raw.length,
+                                ee.listeners('none').length,
+                                ee.listenerCount('x'), ee.listenerCount('x', a), ee.listenerCount('x', b),
+                                new EventEmitter().getMaxListeners(),
+                                ee.getMaxListeners(), ret === ee, threw,
+                            ]);
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(
+                    result,
+                    "[3,true,true,3,0,3,2,1,10,20,true,true]"
+                );
+            })
+        })
+        .await;
+    }
 }
