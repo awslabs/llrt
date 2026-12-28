@@ -158,6 +158,35 @@ declare module "events" {
     removeListener<K>(eventName: Key<K, T>, listener: Listener1<K, T>): this;
 
     /**
+     * Returns the number of listeners listening for the event named `eventName`.
+     * If `listener` is provided, it returns how many times the listener is found
+     * in the list of the listeners of the event.
+     */
+    listenerCount<K>(eventName: Key<K, T>, listener?: Listener1<K, T>): number;
+
+    /**
+     * Returns a copy of the array of listeners for the event named `eventName`.
+     */
+    listeners<K>(eventName: Key<K, T>): Array<Listener<K, T, Function>>;
+
+    /**
+     * Returns a copy of the array of listeners for the event named `eventName`.
+     * `once` wrappers are not exposed.
+     */
+    rawListeners<K>(eventName: Key<K, T>): Array<Listener<K, T, Function>>;
+
+    /**
+     * Sets the max listeners value. LLRT stores it but does not print a warning
+     * when it is exceeded. Returns a reference to the `EventEmitter`.
+     */
+    setMaxListeners(n: number): this;
+
+    /**
+     * Returns the current max listener value (default `10`).
+     */
+    getMaxListeners(): number;
+
+    /**
      * Alias for `emitter.removeListener()`.
      */
     off<K>(eventName: Key<K, T>, listener: Listener1<K, T>): this;

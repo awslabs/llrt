@@ -122,6 +122,11 @@ describe("Temporal.PlainDateTime", () => {
       expect(pt1.toString()).toBe("12:00:00");
     });
 
+    it("converts time-like values in withPlainTime()", () => {
+      expect(pdt1.withPlainTime({ hour: 15 }).hour).toBe(15);
+      expect(pdt1.withPlainTime(undefined).hour).toBe(0);
+    });
+
     it("toString() returns an ISO string representation", () => {
       const str = pdt1.toString();
       expect(typeof str).toBe("string");
