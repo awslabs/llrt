@@ -476,6 +476,7 @@ where
     let mut resolve_cow: Cow<str>;
     let mut empty = true;
     let mut first = true;
+    let mut trailing_sep = false;
     let mut prefix_len = 0;
 
     let mut index_stack = Vec::with_capacity(16);
@@ -559,14 +560,22 @@ where
             }
             start = end + 1;
         }
-        first &= part_ref.is_empty();
+        if !part_ref.is_empty() {
+            first = false;
+            trailing_sep = !resolve && ends_with_sep(part_ref);
+        }
     }
 
     if !resolve && result.is_empty() {
         result.push('.');
     }
 
-    if result.len() > prefix_len + 1 && ends_with_sep(&result) {
+    // join and normalize keep a trailing sep: a/b/ -> a/b/, a/../ -> ./
+    if trailing_sep {
+        if !ends_with_sep(&result) {
+            result.push(sep);
+        }
+    } else if result.len() > prefix_len + 1 && ends_with_sep(&result) {
         result.truncate(result.len() - 1);
     }
 
@@ -829,6 +838,18 @@ mod tests {
             join_path([".", "/b"].iter()),
             "b".replace('/', MAIN_SEPARATOR_STR)
         );
+        assert_eq!(
+            join_path(["a", "b/"].iter()),
+            "a/b/".replace('/', MAIN_SEPARATOR_STR)
+        ); // Trailing separator is kept
+        assert_eq!(
+            join_path(["a/", ""].iter()),
+            "a/".replace('/', MAIN_SEPARATOR_STR)
+        ); // Empty component after a trailing separator
+        assert_eq!(
+            join_path(["a/", "b"].iter()),
+            "a/b".replace('/', MAIN_SEPARATOR_STR)
+        ); // Only the last component counts
         assert_eq!(join_path(["a", ".."].iter()), "."); // Nothing left
         assert_eq!(join_path(Vec::<&str>::new()), ".");
     }
@@ -936,8 +957,16 @@ mod tests {
         );
         assert_eq!(
             normalize("foo/bar/"),
-            "foo/bar".replace('/', MAIN_SEPARATOR_STR)
+            "foo/bar/".replace('/', MAIN_SEPARATOR_STR)
+        ); // Trailing separator is kept
+        assert_eq!(
+            normalize("/foo/bar//"),
+            "/foo/bar/".replace('/', MAIN_SEPARATOR_STR)
         );
+        assert_eq!(normalize("foo/../"), "./".replace('/', MAIN_SEPARATOR_STR));
+        assert_eq!(normalize("../"), "../".replace('/', MAIN_SEPARATOR_STR));
+        assert_eq!(normalize("/"), MAIN_SEPARATOR_STR);
+        assert_eq!(normalize("foo/."), "foo");
         assert_eq!(normalize("./foo"), "foo");
         assert_eq!(
             normalize("../foo/../../bar"),

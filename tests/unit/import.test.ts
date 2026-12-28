@@ -35,6 +35,12 @@ describe("import", () => {
     expect(mod.default.private).toEqual(true);
   });
 
+  it("should import a package whose `main` ends with a separator", async () => {
+    await import(
+      `${CWD}/fixtures/test_modules/test-elem-trailing-separator.mjs`
+    );
+  });
+
   it("should import a json file (path unspecified)", async () => {
     const mod = await import("package.json", { with: { type: "json" } });
 

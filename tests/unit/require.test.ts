@@ -178,6 +178,10 @@ it("require `hono/utils/url` module element", () => {
   _require(`${CWD}/fixtures/test_modules/test-elem-hono.js`);
 });
 
+it("require a module element whose `main` ends with a separator", () => {
+  _require(`${CWD}/fixtures/test_modules/test-elem-trailing-separator.js`);
+});
+
 it("regression testing for issue #903", () => {
   expect(() => _require(`${CWD}/fixtures/test903/foo.mjs`)).toThrow(
     /Error resolving module /
