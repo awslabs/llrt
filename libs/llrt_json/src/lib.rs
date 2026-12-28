@@ -1,7 +1,5 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-use std::cmp::min;
-
 use rquickjs::{
     atom::PredefinedAtom, function::Opt, prelude::Func, Ctx, IntoJs, Object, Result, Value,
 };
@@ -29,16 +27,7 @@ pub fn redefine_static_methods(ctx: &Ctx<'_>) -> Result<()> {
 
             if let Some(replacer) = replacer.0 {
                 if let Some(space) = space.0 {
-                    if let Some(space) = space.as_string() {
-                        let mut space = space.clone().to_string()?;
-                        space.truncate(20);
-                        space_value = Some(space);
-                    }
-                    if let Some(number) = space.as_int() {
-                        if number > 0 {
-                            space_value = Some(" ".repeat(min(10, number as usize)));
-                        }
-                    }
+                    space_value = get_indentation(&space)?;
                 }
                 replacer_value = Some(replacer);
             }
@@ -48,6 +37,29 @@ pub fn redefine_static_methods(ctx: &Ctx<'_>) -> Result<()> {
         }),
     )?;
     Ok(())
+}
+
+/// Converts the `space` argument into the indentation of one level
+fn get_indentation(space: &Value<'_>) -> Result<Option<String>> {
+    const MAX_LENGTH: usize = 10;
+
+    let indentation = if let Some(number) = space.as_number() {
+        " ".repeat(number.clamp(0.0, MAX_LENGTH as f64) as usize)
+    } else if let Some(string) = space.as_string() {
+        let mut length = 0;
+        let string = string.to_string()?;
+        string
+            .chars()
+            .take_while(|char| {
+                length += char.len_utf16();
+                length <= MAX_LENGTH
+            })
+            .collect()
+    } else {
+        return Ok(None);
+    };
+
+    Ok((!indentation.is_empty()).then_some(indentation))
 }
 
 #[cfg(test)]
@@ -170,6 +182,74 @@ mod tests {
             for (source, expected) in cases {
                 let actual: String = ctx.eval(source)?;
                 assert_eq!(actual, expected, "source: {source}");
+            }
+
+            Ok(())
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn json_stringify_same_as_builtin() {
+        test_sync_with(|ctx| {
+            ctx.eval::<(), _>(
+                r#"
+                    globalThis.builtin = JSON.stringify;
+                    BigInt.prototype.toJSON = function (key) { return `${this}n of ${key}`; };
+                    globalThis.key = { toJSON: (key) => `key ${typeof key} ${key}` };
+                "#,
+            )?;
+            crate::redefine_static_methods(&ctx)?;
+
+            let cases = [
+                // Values without a JSON representation
+                "[() => 1, class {}, Symbol('a'), undefined, 1]",
+                "{ a: () => 1, b: Symbol('a'), c: undefined, d: 1 }",
+                "{ a: Promise.resolve(1), b: [Promise.resolve(1)] }, null, 2",
+                "Promise.resolve(1)",
+                // toJSON
+                "key",
+                "{ a: key, b: [0, key] }",
+                "{ a: { toJSON() {} }, b: [{ toJSON() {} }], c: 1 }",
+                "{ a: { toJSON: () => () => 1 }, b: 1 }",
+                "{ a: 1, toJSON() { return { ...this, b: 2 }; } }",
+                "{ a: { b: [1], toJSON() { return this; } }, c: 1 }, null, 2",
+                "{ toJSON: () => [1, 2] }, null, 2",
+                "{ toJSON: 1, a: { toJSON: null } }",
+                "Object.assign([1], { toJSON: () => 'array' })",
+                "Object.assign(() => 1, { toJSON: () => 'function' })",
+                "1n",
+                "{ a: 1n, b: [2n] }, null, 1",
+                // Replacer functions
+                "{ a: 1, b: 2 }, (key, value) => (key === '' ? { b: value.b } : value)",
+                "[1, 2], (key, value) => (key === '' ? { value } : value), 1",
+                "{ a: 1 }, () => undefined",
+                "[1, 2], (key, value) => (key === '0' ? () => 1 : value)",
+                "{ a: new Date(0), b: 1n }, (key, value) => (key ? typeof value : value)",
+                "{ a: [key] }, function (key, value) { return this[key] === value ? value : 'changed'; }",
+                // Replacer arrays
+                "{ a: 1, b: 2, c: { b: 3, a: 4 } }, ['c', 'b', 'a', 'b']",
+                "{ 1: 'a', 1.5: 'b', '1e+21': 'c' }, [1e21, 1.5, 1]",
+                "Object.create({ a: 1 }), ['a']",
+                "{ a: 1 }, []",
+                // Indentation
+                "[1, {}, [2]], null, 2.9",
+                "[1, {}, [2]], null, 100",
+                "[1, {}, [2]], null, -1",
+                "[1, {}, [2]], null, NaN",
+                "[1, {}, [2]], null, ''",
+                "[1, {}, [2]], null, 'more than 10 characters'",
+                r"[1, {}, [2]], null, '\u2192'.repeat(12)",
+            ];
+
+            for case in cases {
+                let [actual, expected] = ["JSON.stringify", "builtin"].map(|function| {
+                    ctx.eval::<Option<String>, _>(format!("{function}({case})"))
+                        .catch(&ctx)
+                        .map_err(|err| err.to_string())
+                });
+                assert!(expected.is_ok(), "{case}: {expected:?}");
+                assert_eq!(actual, expected, "{case}");
             }
 
             Ok(())
