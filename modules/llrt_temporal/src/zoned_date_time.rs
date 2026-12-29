@@ -5,8 +5,8 @@ use std::cmp::Ordering;
 use jiff::{
     civil::Date,
     fmt::temporal::DateTimeParser,
-    tz::{OffsetConflict, TimeZone},
-    Timestamp, ZonedDateTime as Zoned, ZonedDateTimeDifference as ZonedDifference,
+    tz::{OffsetConflict, TimeZone, TimeZoneTransition},
+    SignedDuration, Timestamp, ZonedDateTime as Zoned, ZonedDateTimeDifference as ZonedDifference,
 };
 use llrt_utils::result::ResultExt;
 use rquickjs::{
@@ -97,14 +97,15 @@ impl ZonedDateTime {
     #[qjs(rename = "getTimeZoneTransition")]
     fn get_tz_transition<'js>(&self, ctx: Ctx<'js>, options: Value<'_>) -> Result<Value<'js>> {
         let tz = self.inner.time_zone();
-        let tzt = match get_timezone_direction(&ctx, &options)? {
-            Direction::Next => tz.following(self.inner.timestamp()).next(),
-            Direction::Previous => tz.preceding(self.inner.timestamp()).next(),
-        };
-        let Some(tzt) = tzt else {
+        let ts = self.inner.timestamp();
+        let timestamp = match get_timezone_direction(&ctx, &options)? {
+            Direction::Next => find_offset_transition(&ctx, tz, tz.following(ts)),
+            Direction::Previous => find_offset_transition(&ctx, tz, tz.preceding(ts)),
+        }?;
+        let Some(timestamp) = timestamp else {
             return Ok(Value::new_null(ctx.clone()));
         };
-        let zoned = tzt.timestamp().to_zoned_datetime(tz.clone());
+        let zoned = timestamp.to_zoned_datetime(tz.clone());
         let ca = self.ca.clone();
         Self::new_instance(&ctx, zoned, ca)
     }
@@ -513,6 +514,24 @@ fn get_timezone_direction(ctx: &Ctx<'_>, val: &Value<'_>) -> Result<Direction> {
         }
     }
     Err(Exception::throw_type(ctx, "Invalid direction"))
+}
+
+fn find_offset_transition<'a>(
+    ctx: &Ctx<'_>,
+    tz: &TimeZone,
+    transitions: impl IntoIterator<Item = TimeZoneTransition<'a>>,
+) -> Result<Option<Timestamp>> {
+    let one_nanos = SignedDuration::from_nanos(1);
+    for transition in transitions {
+        let timestamp = transition.timestamp();
+        let before = timestamp.checked_sub(one_nanos).or_throw_range(ctx, "")?;
+        // Time zone data also lists transitions that only change the abbreviation
+        // or DST flag, but Temporal only counts changes to the UTC offset.
+        if tz.to_offset(before) != tz.to_offset(timestamp) {
+            return Ok(Some(timestamp));
+        }
+    }
+    Ok(None)
 }
 
 fn with_calendar_date(ctx: &Ctx<'_>, zoned: &Zoned, date: &Date) -> Result<Zoned> {
