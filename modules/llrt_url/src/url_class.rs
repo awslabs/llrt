@@ -27,37 +27,28 @@ pub struct URL<'js> {
 impl<'js> URL<'js> {
     #[qjs(constructor)]
     pub fn new(ctx: Ctx<'js>, input: Value<'js>, base: Opt<Value<'js>>) -> Result<Self> {
-        // USVString conversion per WHATWG URL spec: lone UTF-16 surrogates
-        // must be replaced with U+FFFD (not rejected) before the basic URL
-        // parser runs (WPT `url-origin.any.js` passes URLs containing lone
-        // surrogates and expects them to parse).
-        let input: Result<String> = if input.is_string() {
-            llrt_utils::bytes::get_lossy_string(input.clone())
-        } else {
-            Coerced::<String>::from_js(&ctx, input.clone()).map(|c| c.0)
-        };
-        if let Some(base) = base.into_inner() {
-            if let Some(base) = base.as_string() {
-                if let Ok(base) = base.to_string() {
-                    let base_url: Url = base
-                        .parse()
-                        .map_err(|_| Exception::throw_type(&ctx, "Invalid base URL"))?;
-                    // Work around a url-crate normalization that loses the
-                    // host when a file:// URL's path starts with a Windows
-                    // drive letter (WPT url-constructor.any.js file-URL-
-                    // with-host base cases). Extract the host manually
-                    // from the original source string and preserve it.
-                    let base_url = super::preserve_file_url_host(&base, base_url);
-                    if let Ok(input) = input {
-                        let mut joined = base_url
-                            .join(input.as_str())
-                            .map_err(|_| Exception::throw_type(&ctx, "Invalid URL"))?;
-                        super::restore_file_url_host(&base_url, &mut joined);
-                        return Self::from_url(ctx, joined);
-                    }
-                    return Self::from_str(ctx, &base);
-                }
+        let input = to_usv_string(&ctx, input);
+        // `undefined` is the same as no base. Everything else, such as a `URL`
+        // object, is converted to a string.
+        if let Some(base) = base.into_inner().filter(|base| !base.is_undefined()) {
+            let base = to_usv_string(&ctx, base)?;
+            let base_url: Url = base
+                .parse()
+                .map_err(|_| Exception::throw_type(&ctx, "Invalid base URL"))?;
+            // Work around a url-crate normalization that loses the
+            // host when a file:// URL's path starts with a Windows
+            // drive letter (WPT url-constructor.any.js file-URL-
+            // with-host base cases). Extract the host manually
+            // from the original source string and preserve it.
+            let base_url = super::preserve_file_url_host(&base, base_url);
+            if let Ok(input) = input {
+                let mut joined = base_url
+                    .join(input.as_str())
+                    .map_err(|_| Exception::throw_type(&ctx, "Invalid URL"))?;
+                super::restore_file_url_host(&base_url, &mut joined);
+                return Self::from_url(ctx, joined);
             }
+            return Self::from_str(ctx, &base);
         }
         if let Ok(input) = input {
             Self::from_str(ctx, input.as_str())
@@ -309,6 +300,18 @@ impl<'js> URL<'js> {
     }
 }
 
+/// USVString conversion per WHATWG URL spec: lone UTF-16 surrogates must be
+/// replaced with U+FFFD (not rejected) before the basic URL parser runs (WPT
+/// `url-origin.any.js` passes URLs containing lone surrogates and expects them
+/// to parse).
+fn to_usv_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
+    if value.is_string() {
+        llrt_utils::bytes::get_lossy_string(value)
+    } else {
+        Coerced::<String>::from_js(ctx, value).map(|c| c.0)
+    }
+}
+
 pub fn url_to_http_options<'js>(ctx: Ctx<'js>, url: Class<'js, URL<'js>>) -> Result<Object<'js>> {
     let obj = Object::new(ctx)?;
     let url = url.borrow();
@@ -343,4 +346,88 @@ pub fn url_to_http_options<'js>(ctx: Ctx<'js>, url: Class<'js, URL<'js>>) -> Res
     }
 
     Ok(obj)
+}
+
+#[cfg(test)]
+mod tests {
+    use llrt_test::test_sync_with;
+    use llrt_utils::primordials::{BasePrimordials, Primordial};
+    use rquickjs::CatchResultExt;
+
+    use super::*;
+
+    async fn assert_eval(script: &'static str, expected: &'static str) {
+        test_sync_with(move |ctx| {
+            BasePrimordials::init(&ctx)?;
+            Class::<URLSearchParams>::define(&ctx.globals())?;
+            Class::<URL>::define(&ctx.globals())?;
+            let result: String = ctx.eval(script).catch(&ctx).unwrap();
+            assert_eq!(result, expected);
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_base_is_converted_to_string() {
+        assert_eval(
+            r#"
+            const base = new URL("https://example.com/a/b");
+            [
+                new URL("/x", base).href,
+                new URL("x", { toString: () => "https://example.org/c/" }).href,
+                URL.parse("y", base).href,
+                URL.canParse("/x", base),
+            ].join(" ")
+            "#,
+            "https://example.com/x https://example.org/c/x https://example.com/a/y true",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_undefined_base_is_no_base() {
+        assert_eval(
+            r#"
+            [
+                new URL("https://example.com/x", undefined).href,
+                URL.canParse("/x", undefined),
+            ].join(" ")
+            "#,
+            "https://example.com/x false",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_invalid_base() {
+        assert_eval(
+            r#"
+            [null, 1, {}, "x"].map((base) => {
+                try {
+                    return new URL("https://example.com/", base).href;
+                } catch (e) {
+                    return e.name;
+                }
+            }).join(" ")
+            "#,
+            "TypeError TypeError TypeError TypeError",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_base_conversion_error_is_thrown() {
+        assert_eval(
+            r#"
+            try {
+                new URL("/x", { toString() { throw new RangeError("no") } }).href
+            } catch (e) {
+                e.name
+            }
+            "#,
+            "RangeError",
+        )
+        .await
+    }
 }
