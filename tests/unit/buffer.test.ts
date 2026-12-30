@@ -1720,6 +1720,14 @@ describe("indexOf", () => {
     expect(Buffer.from("abcabc").indexOf("b", undefined)).toEqual(1);
   });
 
+  it("should treat a NaN offset as the start", () => {
+    expect(Buffer.from("abcb").indexOf("b", NaN)).toEqual(1);
+  });
+
+  it("should accept an explicit undefined encoding", () => {
+    expect(Buffer.from("abcb").indexOf("b", 0, undefined)).toEqual(1);
+  });
+
   it("should refuse a plain array needle", () => {
     expect(() =>
       Buffer.from("abcabc").indexOf([98] as unknown as number)
@@ -1745,6 +1753,15 @@ describe("lastIndexOf", () => {
     expect(Buffer.from("abab").lastIndexOf("a", undefined)).toEqual(2);
   });
 
+  it("should search the whole buffer for a NaN offset", () => {
+    expect(Buffer.from("abcb").lastIndexOf("b", NaN)).toEqual(3);
+  });
+
+  it("should accept an explicit undefined encoding", () => {
+    expect(Buffer.from("abcb").lastIndexOf("b", 3, undefined)).toEqual(3);
+    expect(Buffer.from("abcb").lastIndexOf("b", 0, undefined)).toEqual(-1);
+  });
+
   it("should clamp an offset past the end", () => {
     expect(Buffer.from("abab").lastIndexOf("a", 100)).toEqual(2);
   });
@@ -1768,6 +1785,10 @@ describe("includes", () => {
   it("should search from the given byte offset", () => {
     expect(Buffer.from("abcabc").includes("b", 2)).toEqual(true);
     expect(Buffer.from("abcabc").includes("b", 5)).toEqual(false);
+  });
+
+  it("should accept an explicit undefined encoding", () => {
+    expect(Buffer.from("abcb").includes("b", 0, undefined)).toEqual(true);
   });
 
   it("should refuse a missing or array needle", () => {

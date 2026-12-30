@@ -956,6 +956,9 @@ fn search_offset<'js>(
     }
 
     if let Some(number) = offset.as_number() {
+        if number.is_nan() {
+            return Ok(None);
+        }
         return Ok(Some(number.trunc() as isize));
     }
 
@@ -970,11 +973,11 @@ fn index_of<'js>(
     ctx: Ctx<'js>,
     needle: Value<'js>,
     offset: Opt<Value<'js>>,
-    encoding: Opt<String>,
+    encoding: Opt<Option<String>>,
 ) -> Result<i32> {
     let typed_array = TypedArray::<u8>::from_object(this.0)?;
     let haystack: &[u8] = unsafe { typed_array.as_slice() };
-    let mut encoding = encoding.0;
+    let mut encoding = encoding.0.flatten();
     let offset = search_offset(&ctx, offset.0.as_ref(), &mut encoding)?;
     let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
     let start = forward_offset(offset, haystack.len());
@@ -987,11 +990,11 @@ fn last_index_of<'js>(
     ctx: Ctx<'js>,
     needle: Value<'js>,
     offset: Opt<Value<'js>>,
-    encoding: Opt<String>,
+    encoding: Opt<Option<String>>,
 ) -> Result<i32> {
     let typed_array = TypedArray::<u8>::from_object(this.0)?;
     let haystack: &[u8] = unsafe { typed_array.as_slice() };
-    let mut encoding = encoding.0;
+    let mut encoding = encoding.0.flatten();
     let offset = search_offset(&ctx, offset.0.as_ref(), &mut encoding)?;
     let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
 
@@ -1007,16 +1010,9 @@ fn includes<'js>(
     ctx: Ctx<'js>,
     needle: Value<'js>,
     offset: Opt<Value<'js>>,
-    encoding: Opt<String>,
+    encoding: Opt<Option<String>>,
 ) -> Result<bool> {
-    let typed_array = TypedArray::<u8>::from_object(this.0)?;
-    let haystack: &[u8] = unsafe { typed_array.as_slice() };
-    let mut encoding = encoding.0;
-    let offset = search_offset(&ctx, offset.0.as_ref(), &mut encoding)?;
-    let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
-    let start = forward_offset(offset, haystack.len());
-
-    Ok(find_forward(haystack, &needle, start).is_some())
+    Ok(index_of(this, ctx, needle, offset, encoding)? != -1)
 }
 
 pub(crate) fn set_prototype<'js>(ctx: &Ctx<'js>, constructor: Object<'js>) -> Result<()> {
@@ -1238,6 +1234,42 @@ mod tests {
                 .unwrap();
                 let result = call_test::<String, _>(&ctx, &module, ()).await;
                 assert_eq!(result, "1,4,2,3,-1,4,4,1,3,-1,true,false,true,1,1,1");
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_search_offsets_and_encoding() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<BufferModule>(ctx.clone(), "buffer")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import { Buffer } from 'buffer';
+
+                        export async function test() {
+                            const b = Buffer.from("abcb");
+                            return [
+                                b.indexOf("b", NaN),
+                                b.lastIndexOf("b", NaN),
+                                b.indexOf("b", 0, undefined),
+                                b.lastIndexOf("b", 0, undefined),
+                                b.includes("b", 0, undefined),
+                            ].join(",");
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(result, "1,3,1,-1,true");
             })
         })
         .await;
