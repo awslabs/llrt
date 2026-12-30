@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 use bytes::Bytes;
-use http_body_util::{combinators::BoxBody, Full};
+use http_body_util::Full;
 use hyper::{
     header::{
         ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_ENCODING,
@@ -14,8 +14,7 @@ use hyper_util::client::legacy::connect::{capture_connection, CaptureConnection}
 use llrt_abort::AbortSignal;
 use llrt_context::CtxExtension;
 use llrt_encoding::bytes_from_b64;
-use llrt_http::Agent;
-use llrt_http::HyperClient;
+use llrt_http::{full_body, Agent, HttpBody, HyperClient};
 use llrt_stream_web::ReadableStream;
 use llrt_utils::{
     bytes::ObjectBytes,
@@ -34,13 +33,16 @@ use rquickjs::{
 };
 use std::{
     collections::HashSet,
-    convert::Infallible,
+    io,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
     time::Instant,
 };
-use tokio::{select, sync::Semaphore};
+use tokio::{
+    select,
+    sync::{mpsc, oneshot, Semaphore},
+};
 
 use super::{
     form_data::FormData,
@@ -204,64 +206,20 @@ async fn send_stream<'js>(
     abort_receiver: Option<mc_oneshot::Receiver<Value<'js>>>,
     decompress: bool,
 ) -> Result<Response<'js>> {
-    let (tx, rx) = tokio::sync::mpsc::channel::<Bytes>(128);
-    let (err_tx, err_rx) = tokio::sync::oneshot::channel::<String>();
-    let ctx2 = ctx.clone();
+    let (tx, rx) = mpsc::channel(128);
+    let (err_tx, err_rx) = oneshot::channel::<String>();
 
     // Spawn stream reader in JS context
-    ctx.spawn_exit_simple({
-        async move {
-            let get_reader: Function = stream.get("getReader")?;
-            let reader: Object = get_reader.call((This(stream.clone()),))?;
-            let read_fn: Function = reader.get("read")?;
-
-            loop {
-                let promise: rquickjs::Promise = read_fn.call((This(reader.clone()),))?;
-                let read_result = match promise.into_future::<Object>().await.catch(&ctx2) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        let msg = match e {
-                            CaughtError::Exception(ex) => ex.message().unwrap_or_default(),
-                            CaughtError::Value(v) => v
-                                .as_string()
-                                .and_then(|s| s.to_string().ok())
-                                .unwrap_or_else(|| "Stream error".into()),
-                            CaughtError::Error(e) => e.to_string(),
-                        };
-                        let _ = err_tx.send(msg);
-                        break;
-                    },
-                };
-                let done: bool = read_result.get("done").unwrap_or(true);
-                if done {
-                    break;
-                }
-                if let Ok(value) = read_result.get::<_, Value>("value") {
-                    // Per fetch spec, stream chunks must be Uint8Array. Anything
-                    // else (ArrayBuffer, Blob, String, null, etc.) is an error.
-                    let bytes = match rquickjs::TypedArray::<u8>::from_value(value) {
-                        Ok(typed_array) => {
-                            unsafe { typed_array.as_bytes() }.map(Bytes::copy_from_slice)
-                        },
-                        Err(_) => {
-                            let _ = err_tx
-                                .send("Failed to read body: chunk is not a Uint8Array".into());
-                            break;
-                        },
-                    };
-                    if let Some(bytes) = bytes {
-                        if tx.send(bytes).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-            Ok(())
-        }
-    });
+    ctx.spawn_exit_simple(read_request_stream(
+        ctx.clone(),
+        stream,
+        tx,
+        err_tx,
+        abort_receiver.clone(),
+    ));
 
     // Build request with streaming body
-    let stream_body = StreamingBody { rx };
+    let stream_body = StreamingBody { rx, done: false };
     let mut req = Request::builder().method(method.clone()).uri(uri.clone());
     let mut detected_headers = HashSet::new();
     if let Some(headers) = headers {
@@ -274,20 +232,22 @@ async fn send_stream<'js>(
     }
     apply_default_headers(&mut req, &detected_headers, decompress);
 
-    let box_body: BoxBody<Bytes, Infallible> = BoxBody::new(stream_body);
-    let mut request = req.body(box_body).or_throw(ctx)?;
+    let mut request = req.body(HttpBody::new(stream_body)).or_throw(ctx)?;
     let is_conditional = request_is_conditional(&request);
     let captured_connection = capture_connection(&mut request);
 
-    // Race request against stream error
+    // Race request against abort and stream error
     let request_fut = client.request(request);
     tokio::pin!(request_fut);
     let mut err_rx = std::pin::pin!(err_rx);
     let mut err_done = false;
+    let aborted = wait_for_abort(abort_receiver.clone());
+    tokio::pin!(aborted);
 
     let res = loop {
         select! {
             biased;
+            reason = &mut aborted => return Err(ctx.throw(reason)),
             result = &mut err_rx, if !err_done => {
                 err_done = true;
                 if let Ok(msg) = result {
@@ -313,10 +273,100 @@ async fn send_stream<'js>(
     )
 }
 
+/// Resolves with the abort reason, or never if the request has no signal.
+async fn wait_for_abort<'js>(
+    abort_receiver: Option<mc_oneshot::Receiver<Value<'js>>>,
+) -> Value<'js> {
+    match abort_receiver {
+        Some(abort_receiver) => abort_receiver.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Sends the chunks of `stream` to the request body, then `None` to end it.
+/// Returning before that makes the body fail, which aborts the request.
+async fn read_request_stream<'js>(
+    ctx: Ctx<'js>,
+    stream: Class<'js, ReadableStream<'js>>,
+    tx: mpsc::Sender<Option<Bytes>>,
+    err_tx: oneshot::Sender<String>,
+    abort_receiver: Option<mc_oneshot::Receiver<Value<'js>>>,
+) -> Result<()> {
+    let get_reader: Function = stream.get("getReader")?;
+    let reader: Object = get_reader.call((This(stream.clone()),))?;
+    let read_fn: Function = reader.get("read")?;
+
+    let aborted = wait_for_abort(abort_receiver);
+    tokio::pin!(aborted);
+
+    let reason = loop {
+        let read = async {
+            let promise: rquickjs::Promise = read_fn.call((This(reader.clone()),))?;
+            promise.into_future::<Object>().await
+        };
+        let read_result = select! {
+            biased;
+            reason = &mut aborted => break reason,
+            read_result = read => read_result,
+        };
+        let read_result = match read_result.catch(&ctx) {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = match e {
+                    CaughtError::Exception(ex) => ex.message().unwrap_or_default(),
+                    CaughtError::Value(v) => v
+                        .as_string()
+                        .and_then(|s| s.to_string().ok())
+                        .unwrap_or_else(|| "Stream error".into()),
+                    CaughtError::Error(e) => e.to_string(),
+                };
+                let _ = err_tx.send(msg);
+                return Ok(());
+            },
+        };
+        let done: bool = read_result.get("done").unwrap_or(true);
+        let chunk = if done {
+            None
+        } else {
+            // Per fetch spec, stream chunks must be Uint8Array. Anything
+            // else (ArrayBuffer, Blob, String, null, etc.) is an error.
+            let value: Value = read_result.get("value")?;
+            let Ok(typed_array) = rquickjs::TypedArray::<u8>::from_value(value) else {
+                let _ = err_tx.send("Failed to read body: chunk is not a Uint8Array".into());
+                return Ok(());
+            };
+            let Some(bytes) = (unsafe { typed_array.as_bytes() }) else {
+                continue;
+            };
+            Some(Bytes::copy_from_slice(bytes))
+        };
+        select! {
+            biased;
+            reason = &mut aborted => break reason,
+            sent = tx.send(chunk) => {
+                if done || sent.is_err() {
+                    return Ok(());
+                }
+            },
+        }
+    };
+
+    let cancel = || {
+        let cancel_fn: Function = reader.get("cancel")?;
+        let promise: Object = cancel_fn.call((This(reader.clone()), reason))?;
+        // The fetch is already rejected with the abort reason, so the result is
+        // ignored. Waiting for it would keep the process alive.
+        let catch_fn: Function = promise.get(PredefinedAtom::Catch)?;
+        catch_fn.call::<_, ()>((This(promise.clone()), Func::from(|| {})))
+    };
+    let _ = cancel().catch(&ctx);
+    Ok(())
+}
+
 async fn dispatch<'js>(
     ctx: &Ctx<'js>,
     client: &HyperClient,
-    mut req: Request<BoxBody<Bytes, Infallible>>,
+    mut req: Request<HttpBody>,
     abort_receiver: Option<&mc_oneshot::Receiver<Value<'js>>>,
 ) -> Result<hyper::Response<hyper::body::Incoming>> {
     let method = req.method().clone();
@@ -590,7 +640,7 @@ fn build_request<'js>(
     prev_status: &u16,
     initial_uri: &Uri,
     decompress: bool,
-) -> Result<(Request<BoxBody<Bytes, Infallible>>, HeadersGuard)> {
+) -> Result<(Request<HttpBody>, HeadersGuard)> {
     if let Some(scheme) = uri.scheme_str() {
         if !matches!(scheme, "http" | "https") {
             return Err(Exception::throw_type(ctx, "Invalid scheme in URL"));
@@ -644,12 +694,12 @@ fn build_request<'js>(
     }
 
     // Build the body
-    let box_body: BoxBody<Bytes, Infallible> = match body {
-        Some(RequestBody::Static { body, .. }) => BoxBody::new(body.clone()),
+    let box_body: HttpBody = match body {
+        Some(RequestBody::Static { body, .. }) => full_body(body.clone()),
         Some(RequestBody::Stream(_)) => {
             unreachable!("Streaming bodies are handled by send_stream")
         },
-        None => BoxBody::new(Full::default()),
+        None => full_body(Full::default()),
     };
 
     let request = req.body(box_body).or_throw(ctx)?;
@@ -658,26 +708,34 @@ fn build_request<'js>(
 }
 
 struct StreamingBody {
-    rx: tokio::sync::mpsc::Receiver<Bytes>,
+    rx: mpsc::Receiver<Option<Bytes>>,
+    done: bool,
 }
 
 impl http_body::Body for StreamingBody {
     type Data = Bytes;
-    type Error = Infallible;
+    type Error = io::Error;
 
     fn poll_frame(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<std::result::Result<http_body::Frame<Self::Data>, Self::Error>>> {
-        match self.rx.poll_recv(cx) {
-            Poll::Ready(Some(bytes)) => Poll::Ready(Some(Ok(http_body::Frame::data(bytes)))),
-            Poll::Ready(None) => Poll::Ready(None),
-            Poll::Pending => Poll::Pending,
+        if self.done {
+            return Poll::Ready(None);
         }
+        self.rx.poll_recv(cx).map(|chunk| match chunk {
+            Some(Some(bytes)) => Some(Ok(http_body::Frame::data(bytes))),
+            Some(None) => {
+                self.done = true;
+                None
+            },
+            // Ending the body here would complete the request with a part of it.
+            None => Some(Err(io::Error::other("request body stream was interrupted"))),
+        })
     }
 
     fn is_end_stream(&self) -> bool {
-        self.rx.is_closed() && self.rx.is_empty()
+        self.done
     }
 }
 
