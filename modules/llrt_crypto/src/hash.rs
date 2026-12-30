@@ -3,7 +3,12 @@
 use std::str::FromStr;
 
 use llrt_buffer::Buffer;
-use llrt_utils::{bytes::ObjectBytes, iterable_enum, result::ResultExt};
+use llrt_encoding::Encoder;
+use llrt_utils::{
+    bytes::{get_lossy_string, ObjectBytes},
+    iterable_enum,
+    result::ResultExt,
+};
 use rquickjs::{
     class::Trace, function::Opt, prelude::This, Class, Ctx, IntoJs, JsLifetime, Result, Value,
 };
@@ -107,6 +112,30 @@ impl HashAlgorithm {
 type ProviderDigest = <crate::provider::DefaultProvider as CryptoProvider>::Digest;
 type ProviderHmac = <crate::provider::DefaultProvider as CryptoProvider>::Hmac;
 
+/// The encoding only applies to strings. Like Node.js, a missing or unknown
+/// encoding means UTF-8.
+fn get_input_bytes<'js>(
+    ctx: &Ctx<'js>,
+    data: Value<'js>,
+    encoding: Option<Value<'js>>,
+) -> Result<ObjectBytes<'js>> {
+    if !data.is_string() {
+        return ObjectBytes::from(ctx, &data);
+    }
+    let encoding = encoding
+        .and_then(Value::into_string)
+        .map(|encoding| encoding.to_string())
+        .transpose()?;
+    let encoder = encoding
+        .as_deref()
+        .and_then(Encoder::try_for_buffer)
+        .unwrap_or(Encoder::Utf8);
+    let bytes = encoder
+        .decode_from_string(get_lossy_string(data)?)
+        .or_throw(ctx)?;
+    Ok(ObjectBytes::Vec(bytes))
+}
+
 #[derive(Trace, JsLifetime)]
 #[rquickjs::class]
 pub struct Hash {
@@ -177,8 +206,10 @@ impl Hash {
     fn hash_update<'js>(
         this: This<Class<'js, Self>>,
         ctx: Ctx<'js>,
-        bytes: ObjectBytes<'js>,
+        data: Value<'js>,
+        encoding: Opt<Value<'js>>,
     ) -> Result<Class<'js, Self>> {
+        let bytes = get_input_bytes(&ctx, data, encoding.0)?;
         let bytes = bytes.as_bytes(&ctx)?;
         this.0.borrow_mut().do_update(bytes);
         Ok(this.0)
@@ -209,8 +240,10 @@ impl Hmac {
     fn update<'js>(
         this: This<Class<'js, Self>>,
         ctx: Ctx<'js>,
-        bytes: ObjectBytes<'js>,
+        data: Value<'js>,
+        encoding: Opt<Value<'js>>,
     ) -> Result<Class<'js, Self>> {
+        let bytes = get_input_bytes(&ctx, data, encoding.0)?;
         let bytes = bytes.as_bytes(&ctx)?;
         this.0.borrow_mut().hash.do_update(bytes);
         Ok(this.0)
