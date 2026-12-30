@@ -19,6 +19,32 @@ enum ZlibCommand {
     Gunzip,
 }
 
+/// Reads the `level` option. As in Node.js, -1 is the default level.
+fn compression_level<'js>(
+    ctx: &Ctx<'js>,
+    options: &Opt<Value<'js>>,
+) -> Result<llrt_compression::zlib::Compression> {
+    let level = match options.0.as_ref() {
+        Some(options) => options.get_optional::<_, f64>("level")?,
+        None => None,
+    };
+    let level = level.filter(|level| !level.is_nan()).unwrap_or(-1.0);
+    if !(-1.0..=9.0).contains(&level) {
+        return Err(Exception::throw_range(
+            ctx,
+            &[
+                "The value of \"options.level\" is out of range. It must be >= -1 and <= 9. Received ",
+                &level.to_string(),
+            ]
+            .concat(),
+        ));
+    }
+    if level < 0.0 {
+        return Ok(llrt_compression::zlib::Compression::default());
+    }
+    Ok(llrt_compression::zlib::Compression::new(level as u32))
+}
+
 fn zlib_converter<'js>(
     ctx: Ctx<'js>,
     bytes: ObjectBytes<'js>,
@@ -27,12 +53,7 @@ fn zlib_converter<'js>(
 ) -> Result<Value<'js>> {
     let src = bytes.as_bytes(&ctx)?;
 
-    let mut level = llrt_compression::zlib::Compression::default();
-    if let Some(options) = options.0.as_ref() {
-        if let Some(opt) = options.get_optional("level")? {
-            level = llrt_compression::zlib::Compression::new(opt);
-        }
-    }
+    let level = compression_level(&ctx, &options)?;
     let limit = max_output_length(&options)?;
 
     let dst = match command {
