@@ -1,7 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+use llrt_utils::{bytes::ObjectBytes, primordials::Primordial};
 use rquickjs::{
-    atom::PredefinedAtom, function::Opt, prelude::Func, Ctx, IntoJs, Object, Result, Value,
+    atom::PredefinedAtom, function::Opt, prelude::Func, Ctx, Function, IntoJs, JsLifetime, Object,
+    Result, Value,
 };
 
 pub mod escape;
@@ -11,10 +13,28 @@ pub mod stringify;
 use crate::parse::json_parse_string;
 use crate::stringify::json_stringify_replacer_space;
 
+#[derive(JsLifetime)]
+struct JsonPrimordials<'js> {
+    function_parse: Function<'js>,
+}
+
+impl<'js> Primordial<'js> for JsonPrimordials<'js> {
+    fn new(ctx: &Ctx<'js>) -> Result<Self> {
+        let json_module: Object = ctx.globals().get(PredefinedAtom::JSON)?;
+
+        Ok(Self {
+            function_parse: json_module.get("parse")?,
+        })
+    }
+}
+
 pub fn redefine_static_methods(ctx: &Ctx<'_>) -> Result<()> {
+    // Keeps the built-in JSON.parse, so it has to run before "parse" is replaced
+    JsonPrimordials::init(ctx)?;
+
     let globals = ctx.globals();
     let json_module: Object = globals.get(PredefinedAtom::JSON)?;
-    json_module.set("parse", Func::from(json_parse_string))?;
+    json_module.set("parse", Func::from(parse_with_reviver))?;
     json_module.set(
         "stringify",
         Func::from(|ctx, value, replacer, space| {
@@ -60,6 +80,27 @@ fn get_indentation(space: &Value<'_>) -> Result<Option<String>> {
     };
 
     Ok((!indentation.is_empty()).then_some(indentation))
+}
+
+fn parse_with_reviver<'js>(
+    ctx: Ctx<'js>,
+    text: Value<'js>,
+    reviver: Opt<Value<'js>>,
+) -> Result<Value<'js>> {
+    let Some(reviver) = reviver.0.filter(Value::is_function) else {
+        let bytes = ObjectBytes::from(&ctx, &text)?;
+        return json_parse_string(ctx, bytes);
+    };
+
+    let text = if text.is_string() {
+        text
+    } else {
+        let bytes = ObjectBytes::from(&ctx, &text)?;
+        String::from_utf8_lossy(bytes.as_bytes(&ctx)?).into_js(&ctx)?
+    };
+
+    let parse = JsonPrimordials::get(&ctx)?.function_parse.clone();
+    parse.call((text, reviver))
 }
 
 #[cfg(test)]
@@ -130,6 +171,79 @@ mod tests {
             } else {
                 panic!("expected error")
             }
+
+            Ok(())
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn json_parse_reviver_same_as_builtin() {
+        test_sync_with(|ctx| {
+            ctx.eval::<(), _>("globalThis.builtin = JSON.parse;")?;
+            crate::redefine_static_methods(&ctx)?;
+
+            let cases = [
+                // Replaces and removes values
+                r#"parse('{"a":1,"b":[1,2]}', (key, value) => (key === "a" ? 5 : value))"#,
+                r#"parse('{"a":1,"b":{"a":2,"c":3}}', (key, value) => (key === "a" ? undefined : value))"#,
+                r#"parse('[1,2,3]', (key, value) => (key === "1" ? undefined : value))"#,
+                r#"parse('1', (key, value) => [key, value])"#,
+                // Order of the calls, and `this`
+                r#"(() => {
+                    const calls = [];
+                    parse('{"a":[1,{"b":null}],"c":"d"}', function (key, value) {
+                        calls.push([key, value, this[key] === value]);
+                        return value;
+                    });
+                    return calls;
+                })()"#,
+                // Text that is not a string
+                "parse(12, (key, value) => value + 1)",
+                r#"parse({ toString: () => '{"a":1}' }, (key, value) => (key ? value + 1 : value))"#,
+                // Escaped and unescaped surrogates
+                r#"parse('["\\ud800","\ud83d\ude00"]', (key, value) => value)"#,
+                // A second argument that is not a function
+                r#"parse('{"a":1}', null)"#,
+                r#"parse('{"a":1}', undefined)"#,
+                r#"parse('{"a":1}', {})"#,
+                r#"parse('{"a":1}', ["b"])"#,
+            ];
+
+            for source in cases {
+                let run = |parse: &str| -> rquickjs::Result<String> {
+                    ctx.eval(format!(
+                        "((parse) => JSON.stringify([{source}], (key, value) => value === undefined ? 'undefined' : value))({parse})"
+                    ))
+                };
+                assert_eq!(run("JSON.parse")?, run("builtin")?, "source: {source}");
+            }
+
+            Ok(())
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn json_parse_reviver_errors_and_bytes() {
+        test_sync_with(|ctx| {
+            crate::redefine_static_methods(&ctx)?;
+
+            let name: String = ctx.eval(
+                "try { JSON.parse('{a', (key, value) => value) } catch (error) { error.name }",
+            )?;
+            assert_eq!(name, "SyntaxError");
+
+            let message: String = ctx.eval(
+                "try { JSON.parse('[1]', () => { throw new Error('reviver') }) } catch (error) { error.message }",
+            )?;
+            assert_eq!(message, "reviver");
+
+            // Like without a reviver, bytes are read as UTF-8
+            let value: String = ctx.eval(
+                "JSON.parse(new Uint8Array([34, 195, 159, 34]), (key, value) => value + '!')",
+            )?;
+            assert_eq!(value, "\u{df}!");
 
             Ok(())
         })
