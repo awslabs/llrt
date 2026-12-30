@@ -502,7 +502,7 @@ fn write<'js>(
 fn fill<'js>(
     this: This<Object<'js>>,
     ctx: Ctx<'js>,
-    value: Value<'js>,
+    value: Opt<Value<'js>>,
     offset: Opt<Value<'js>>,
     end: Opt<Value<'js>>,
     encoding: Opt<String>,
@@ -513,31 +513,28 @@ fn fill<'js>(
     };
 
     let mut encoding = encoding.0;
-    let value_is_string = value.is_string();
+    let value_is_string = value.0.as_ref().is_some_and(|value| value.is_string());
 
     // Node allows the encoding in place of the offset or the end, but only when
     // the value being filled with is a string.
-    let (start, stop) = if value_is_string {
+    let (offset, end) = if value_is_string {
         if let Some(label) = offset.0.as_ref().and_then(|value| value.as_string()) {
             encoding = Some(label.to_string()?);
-            (0, len)
+            (None, end.0.as_ref())
         } else if let Some(label) = end.0.as_ref().and_then(|value| value.as_string()) {
             encoding = Some(label.to_string()?);
-            (fill_bound(&ctx, offset.0.as_ref(), 0, None, "offset")?, len)
+            (offset.0.as_ref(), None)
         } else {
-            (
-                fill_bound(&ctx, offset.0.as_ref(), 0, None, "offset")?,
-                fill_bound(&ctx, end.0.as_ref(), len, Some(len), "end")?,
-            )
+            (offset.0.as_ref(), end.0.as_ref())
         }
     } else {
-        (
-            fill_bound(&ctx, offset.0.as_ref(), 0, None, "offset")?,
-            fill_bound(&ctx, end.0.as_ref(), len, Some(len), "end")?,
-        )
+        (offset.0.as_ref(), end.0.as_ref())
     };
 
-    let pattern = fill_pattern(&ctx, &value, encoding.as_deref())?;
+    let start = fill_bound(&ctx, offset, 0, None, "offset")?;
+    let stop = fill_bound(&ctx, end, len, Some(len), "end")?;
+
+    let pattern = fill_pattern(&ctx, value.0.as_ref(), encoding.as_deref())?;
 
     let start = start.min(len);
     let stop = stop.min(len);
@@ -606,13 +603,14 @@ fn fill_bound(
 
     if let Some(max) = max {
         if number > max {
+            let mut max_buffer = itoa::Buffer::new();
             return Err(Exception::throw_range(
                 ctx,
                 &[
                     "The value of \"",
                     name,
                     "\" is out of range. It must be >= 0 && <= ",
-                    &max.to_string(),
+                    max_buffer.format(max),
                 ]
                 .concat(),
             ));
@@ -624,9 +622,13 @@ fn fill_bound(
 
 fn fill_pattern<'js>(
     ctx: &Ctx<'js>,
-    value: &Value<'js>,
+    value: Option<&Value<'js>>,
     encoding: Option<&str>,
 ) -> Result<Vec<u8>> {
+    let Some(value) = value else {
+        return Ok(vec![0]);
+    };
+
     if let Some(string) = value.as_string() {
         let string = string.to_string()?;
         return Ok(match encoding {
