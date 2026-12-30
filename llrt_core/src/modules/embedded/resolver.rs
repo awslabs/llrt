@@ -45,11 +45,27 @@ pub fn embedded_resolve<'a>(x: &'a str, y: &str) -> Result<Cow<'a, str>> {
     }
 
     // SDK entry points import their shared chunks as "../llrt-chunk-sdk-HASH.js", cached by file name
-    let x_normalized = path::normalize(x.trim_start_matches("../"));
+    let mut x_normalized = path::normalize(x.trim_start_matches("../"));
+    // normalize keeps a trailing separator, the cache keys have none
+    if path::ends_with_sep(&x_normalized) {
+        x_normalized.pop();
+    }
     if BYTECODE_CACHE.contains_key(&x_normalized) {
         trace!("+- Resolved by `BYTECODE_CACHE`: {}", x_normalized);
         return Ok(x_normalized.into());
     }
 
     Err(Error::new_resolving(y.to_string(), x.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::embedded_resolve;
+
+    #[test]
+    fn embedded_resolve_ignores_trailing_separator() {
+        assert_eq!(embedded_resolve("stream/", "").unwrap(), "stream");
+        #[cfg(windows)]
+        assert_eq!(embedded_resolve("stream\\", "").unwrap(), "stream");
+    }
 }
