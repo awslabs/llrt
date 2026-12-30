@@ -26,7 +26,8 @@ pub fn subtle_derive_key<'js>(
     // Capture a preparation failure as a value while the context is still here: the
     // pending exception can be replaced or cleared before the future is polled, and
     // the rejection would then carry an uninitialized value.
-    let prepared = prepare_derive_key(&ctx, algorithm, derived_key_algorithm, key_usages).catch(&ctx);
+    let prepared =
+        prepare_derive_key(&ctx, algorithm, derived_key_algorithm, key_usages).catch(&ctx);
 
     async move {
         let (algorithm, key_algorithm, derived_key_algorithm, key_usages) = match prepared {

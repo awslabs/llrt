@@ -4,7 +4,7 @@ use std::future::Future;
 
 use llrt_exceptions::DOMException;
 use llrt_utils::result::ResultExt;
-use rquickjs::{ArrayBuffer, CatchResultExt, Class, Ctx, FromJs, Result, Value, prelude::Opt};
+use rquickjs::{prelude::Opt, ArrayBuffer, CatchResultExt, Class, Ctx, FromJs, Result, Value};
 
 use crate::{provider::CryptoProvider, CRYPTO_PROVIDER};
 
