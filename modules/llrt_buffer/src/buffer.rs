@@ -13,6 +13,7 @@ use llrt_utils::{
 };
 use rquickjs::{
     atom::PredefinedAtom,
+    convert::Coerced,
     function::{Constructor, Opt},
     prelude::{Func, Rest, This},
     Array, ArrayBuffer, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Result, TypedArray,
@@ -506,42 +507,48 @@ fn fill<'js>(
     end: Opt<Value<'js>>,
     encoding: Opt<String>,
 ) -> Result<Object<'js>> {
-    let len = this.0.len();
+    let target = ObjectBytes::from(&ctx, this.0.as_inner())?;
+    let Some((array_buffer, len, byte_offset)) = target.get_array_buffer()? else {
+        return Ok(this.0);
+    };
 
     let mut encoding = encoding.0;
+    let value_is_string = value.is_string();
 
-    // Node allows the encoding in place of the offset or the end.
-    let (start, stop) = if let Some(label) = offset.0.as_ref().and_then(|value| value.as_string()) {
-        encoding = Some(label.to_string()?);
-        (0, len)
-    } else if let Some(label) = end.0.as_ref().and_then(|value| value.as_string()) {
-        encoding = Some(label.to_string()?);
-        (
-            fill_bound(&ctx, offset.0.as_ref(), len, "offset", false)?,
-            len,
-        )
+    // Node allows the encoding in place of the offset or the end, but only when
+    // the value being filled with is a string.
+    let (start, stop) = if value_is_string {
+        if let Some(label) = offset.0.as_ref().and_then(|value| value.as_string()) {
+            encoding = Some(label.to_string()?);
+            (0, len)
+        } else if let Some(label) = end.0.as_ref().and_then(|value| value.as_string()) {
+            encoding = Some(label.to_string()?);
+            (fill_bound(&ctx, offset.0.as_ref(), 0, None, "offset")?, len)
+        } else {
+            (
+                fill_bound(&ctx, offset.0.as_ref(), 0, None, "offset")?,
+                fill_bound(&ctx, end.0.as_ref(), len, Some(len), "end")?,
+            )
+        }
     } else {
         (
-            fill_bound(&ctx, offset.0.as_ref(), len, "offset", false)?,
-            fill_bound(&ctx, end.0.as_ref(), len, "end", true)?,
+            fill_bound(&ctx, offset.0.as_ref(), 0, None, "offset")?,
+            fill_bound(&ctx, end.0.as_ref(), len, Some(len), "end")?,
         )
     };
 
     let pattern = fill_pattern(&ctx, &value, encoding.as_deref())?;
 
-    let target = ObjectBytes::from(&ctx, this.0.as_inner())?;
+    let start = start.min(len);
+    let stop = stop.min(len);
 
-    if let Some((array_buffer, byte_length, byte_offset)) = target.get_array_buffer()? {
-        let bytes = resolve_view_bytes(&ctx, array_buffer, byte_length, byte_offset)?;
-        let stop = stop.min(bytes.len());
-
-        if stop > start {
-            if pattern.is_empty() {
-                bytes[start..stop].fill(0);
-            } else {
-                for (index, slot) in bytes[start..stop].iter_mut().enumerate() {
-                    *slot = pattern[index % pattern.len()];
-                }
+    if stop > start {
+        let bytes = resolve_view_bytes(&ctx, array_buffer, len, byte_offset)?;
+        if pattern.is_empty() {
+            bytes[start..stop].fill(0);
+        } else {
+            for (index, slot) in bytes[start..stop].iter_mut().enumerate() {
+                *slot = pattern[index % pattern.len()];
             }
         }
     }
@@ -552,12 +559,10 @@ fn fill<'js>(
 fn fill_bound(
     ctx: &Ctx<'_>,
     value: Option<&Value<'_>>,
-    len: usize,
+    default: usize,
+    max: Option<usize>,
     name: &str,
-    is_end: bool,
 ) -> Result<usize> {
-    let default = if is_end { len } else { 0 };
-
     let Some(value) = value else {
         return Ok(default);
     };
@@ -569,34 +574,52 @@ fn fill_bound(
     let Some(number) = value.as_number() else {
         return Err(Exception::throw_type(
             ctx,
-            &format!("The value of \"{name}\" is invalid"),
+            &["The value of \"", name, "\" is invalid"].concat(),
         ));
     };
 
     if !number.is_finite() || number.fract() != 0.0 {
         return Err(Exception::throw_range(
             ctx,
-            &format!("The value of \"{name}\" is out of range. It must be an integer"),
+            &[
+                "The value of \"",
+                name,
+                "\" is out of range. It must be an integer",
+            ]
+            .concat(),
         ));
     }
 
     if number < 0.0 {
         return Err(Exception::throw_range(
             ctx,
-            &format!("The value of \"{name}\" is out of range. It must be >= 0"),
+            &[
+                "The value of \"",
+                name,
+                "\" is out of range. It must be >= 0",
+            ]
+            .concat(),
         ));
     }
 
     let number = number as usize;
 
-    if is_end && number > len {
-        return Err(Exception::throw_range(
-            ctx,
-            &format!("The value of \"{name}\" is out of range. It must be >= 0 && <= {len}"),
-        ));
+    if let Some(max) = max {
+        if number > max {
+            return Err(Exception::throw_range(
+                ctx,
+                &[
+                    "The value of \"",
+                    name,
+                    "\" is out of range. It must be >= 0 && <= ",
+                    &max.to_string(),
+                ]
+                .concat(),
+            ));
+        }
     }
 
-    Ok(number.min(len))
+    Ok(number.min(max.unwrap_or(usize::MAX)))
 }
 
 fn fill_pattern<'js>(
@@ -614,22 +637,24 @@ fn fill_pattern<'js>(
         });
     }
 
-    if let Some(number) = value.as_number() {
-        return Ok(vec![(number as i64 & 0xff) as u8]);
-    }
-
     if let Some(object) = value.as_object() {
         let bytes = ObjectBytes::from(ctx, object.as_inner())?;
         if let Some((array_buffer, byte_length, byte_offset)) = bytes.get_array_buffer()? {
             let view = resolve_view_bytes(ctx, array_buffer, byte_length, byte_offset)?;
+            if view.is_empty() {
+                return Err(Exception::throw_type(
+                    ctx,
+                    "The argument 'value' is invalid",
+                ));
+            }
             return Ok(view.to_vec());
         }
     }
 
-    Err(Exception::throw_type(
-        ctx,
-        "The argument 'value' is invalid",
-    ))
+    // Everything else is coerced to a number the way Node does it, so fill(),
+    // fill(null) and fill(true) fill with 0, 0 and 1 rather than throwing.
+    let number = value.get::<Coerced<f64>>()?;
+    Ok(vec![(number.0 as i64 & 0xff) as u8])
 }
 
 fn get_write_parameters<'js>(

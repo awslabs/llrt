@@ -342,6 +342,42 @@ declare module "buffer" {
      * @param [encoding='utf8'] The character encoding of `string`.
      * @return Number of bytes written.
      */
+    /**
+     * Fills `buf` with the specified `value`. If the `offset` and `end` are not given,
+     * the entire `buf` will be filled:
+     *
+     * ```js
+     * import { Buffer } from 'node:buffer';
+     *
+     * // Fill a `Buffer` with the ASCII character 'h'.
+     *
+     * const b = Buffer.allocUnsafe(50).fill('h');
+     *
+     * console.log(b.toString());
+     * // Prints: hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+     * ```
+     *
+     * If `value` is not a string, `Buffer` or integer, a `TypeError` is thrown.
+     * If `offset` or `end` are not integers, a `RangeError` is thrown. An `offset`
+     * past the end of the buffer is clamped, while an `end` past the end throws.
+     * @param value Value with which to fill `buf`. An empty string fills with zeros.
+     * @param [offset=0] Number of bytes to skip before starting to fill `buf`.
+     * @param [end=buf.length] Where to stop filling `buf` (not inclusive).
+     * @param [encoding='utf8'] The encoding for `value` if `value` is a string.
+     * @return A reference to `buf`.
+     */
+    fill(
+      value: string | Uint8Array | number,
+      offset?: number,
+      end?: number,
+      encoding?: BufferEncoding
+    ): this;
+    fill(
+      value: string | Uint8Array | number,
+      offset?: number,
+      encoding?: BufferEncoding
+    ): this;
+    fill(value: string | Uint8Array | number, encoding?: BufferEncoding): this;
     write(string: string, encoding?: BufferEncoding): number;
     write(string: string, offset: number, encoding?: BufferEncoding): number;
     write(
