@@ -162,8 +162,11 @@ fn alloc<'js>(
 fn alloc_byte_ref<'js>(ctx: &Ctx<'js>, byte_ref: &[u8], length: usize) -> Result<Value<'js>> {
     let mut bytes = vec![0; length];
     let byte_ref_length = byte_ref.len();
-    for i in 0..length {
-        bytes[i] = byte_ref[i % byte_ref_length];
+    // An empty fill value has nothing to repeat, the buffer stays zero-filled
+    if byte_ref_length > 0 {
+        for i in 0..length {
+            bytes[i] = byte_ref[i % byte_ref_length];
+        }
     }
     Buffer(bytes).into_js(ctx)
 }

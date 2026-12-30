@@ -35,6 +35,13 @@ describe("Buffer.alloc", () => {
     expect(buffer.toString()).toEqual("abcabcab");
   });
 
+  it("should create a zero-filled buffer when the fill string is empty", () => {
+    const size = 3;
+
+    expect(Buffer.alloc(size, "")).toStrictEqual(Buffer.from([0, 0, 0]));
+    expect(Buffer.alloc(size, "", "hex")).toStrictEqual(Buffer.from([0, 0, 0]));
+  });
+
   it("should create a buffer with specified size and fill with a Buffer value", () => {
     const size = 6;
     const fillBuffer = Buffer.from([1, 2, 3]);
