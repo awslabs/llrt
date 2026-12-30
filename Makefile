@@ -355,11 +355,11 @@ test-ci: export TEST_SUB_DIR = unit
 test-ci: export LLRT_ASYNC_HOOKS = 1
 test-ci: clean-js | toolchain js
 ifdef CARGO_FEATURES
-	$(CURRENT_TEST) --target $(CURRENT_TARGET) -Z build-std -Z build-std-features $(CARGO_FEATURES) -- --nocapture --show-output
-	$(CURRENT_RUN) --target $(CURRENT_TARGET) $(CARGO_FEATURES) -- test -d $(BUNDLE_DIR)/js/__tests__/$(TEST_SUB_DIR)
+	$(CURRENT_TEST) --target $(CURRENT_TARGET) -Z build-std -Z build-std-features $(CARGO_FEATURES) --features pqc,intl402,extended-icu -- --nocapture --show-output
+	$(CURRENT_RUN) --target $(CURRENT_TARGET) $(CARGO_FEATURES) --features pqc,intl402,extended-icu -- test -d $(BUNDLE_DIR)/js/__tests__/$(TEST_SUB_DIR)
 else
-	$(CURRENT_TEST) --target $(CURRENT_TARGET) -Z build-std -Z build-std-features --features lambda -- --nocapture --show-output
-	$(CURRENT_RUN) --target $(CURRENT_TARGET) -- test -d $(BUNDLE_DIR)/js/__tests__/$(TEST_SUB_DIR)
+	$(CURRENT_TEST) --target $(CURRENT_TARGET) -Z build-std -Z build-std-features --features lambda,intl402,extended-icu -- --nocapture --show-output
+	$(CURRENT_RUN) --target $(CURRENT_TARGET) --features intl402,extended-icu -- test -d $(BUNDLE_DIR)/js/__tests__/$(TEST_SUB_DIR)
 endif
 
 libs-arm64: lib/arm64/libzstd.a lib/zstd.h lib/zstd_errors.h
