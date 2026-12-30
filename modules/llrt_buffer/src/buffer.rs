@@ -626,7 +626,10 @@ fn fill_pattern<'js>(
         }
     }
 
-    Err(Exception::throw_type(ctx, "The argument 'value' is invalid"))
+    Err(Exception::throw_type(
+        ctx,
+        "The argument 'value' is invalid",
+    ))
 }
 
 fn get_write_parameters<'js>(
