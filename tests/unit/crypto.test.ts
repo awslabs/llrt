@@ -78,6 +78,11 @@ describe("Hashing", () => {
     );
   });
 
+  it("should hash to hmac-md5 with hex encoding", () => {
+    let hash = createHmac("md5", "key").update("message").digest("hex");
+    expect(hash).toEqual("4e4748e62b463521f6775fbf921234b5");
+  });
+
   it("should hash to sha256 with b64url encoding", () => {
     let hash = createHash("sha256").update("message").digest("base64url");
     expect(hash).toEqual("q1MKE-RZFJgrefm34_uplM_R8_si9xzqGvvwK0YMbR0");
@@ -225,6 +230,13 @@ describe("random", () => {
       expect(randomInteger).toBeLessThan(5);
       expect(randomInteger).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it("should throw a RangeError if max is not greater than min in randomInt", () => {
+    expect(() => randomInt(0)).toThrow(RangeError);
+    expect(() => randomInt(-1)).toThrow(RangeError);
+    expect(() => randomInt(5, 5)).toThrow(RangeError);
+    expect(() => randomInt(5, 2)).toThrow(RangeError);
   });
 
   it("should generate random bytes synchronously into a Int8Array using getRandomValues", () => {
