@@ -1313,4 +1313,39 @@ mod tests {
         })
         .await;
     }
+
+    #[tokio::test]
+    async fn test_fill_defaults() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<BufferModule>(ctx.clone(), "buffer")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import { Buffer } from 'buffer';
+
+                        export async function test() {
+                            return [
+                                Buffer.alloc(2).fill().toString("hex"),
+                                Buffer.alloc(2).fill(null).toString("hex"),
+                                Buffer.alloc(2).fill(undefined).toString("hex"),
+                                Buffer.alloc(2).fill(true).toString("hex"),
+                                Buffer.alloc(4).fill("ab").toString(),
+                            ].join(",");
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(result, "0000,0000,0000,0101,abab");
+            })
+        })
+        .await;
+    }
 }
