@@ -11,6 +11,7 @@ use llrt_utils::{
     result::ResultExt,
     string::{get_coerced_string, get_string},
 };
+use memchr::memmem;
 use rquickjs::{
     atom::PredefinedAtom,
     function::{Constructor, Opt},
@@ -887,9 +888,6 @@ fn get_search_needle<'js>(
     }
 
     if let Some(object) = needle.as_object() {
-        if object.is_array() {
-            return Ok(get_array_bytes(needle, 0, None)?.unwrap_or_default());
-        }
         let object_bytes = ObjectBytes::from(ctx, object)?;
         if let Some((array_buffer, byte_length, byte_offset)) = object_bytes.get_array_buffer()? {
             return Ok(resolve_view_bytes(ctx, array_buffer, byte_length, byte_offset)?.to_vec());
@@ -903,29 +901,15 @@ fn get_search_needle<'js>(
 }
 
 fn find_forward(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(start.min(haystack.len()));
+    if start > haystack.len() {
+        return needle.is_empty().then_some(haystack.len());
     }
-    if start >= haystack.len() || needle.len() > haystack.len() - start {
-        return None;
-    }
-    haystack[start..]
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|index| index + start)
+    memmem::find(&haystack[start..], needle).map(|index| index + start)
 }
 
 fn find_backward(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(start.min(haystack.len()));
-    }
-    if needle.len() > haystack.len() {
-        return None;
-    }
-    let last_start = (haystack.len() - needle.len()).min(start);
-    (0..=last_start)
-        .rev()
-        .find(|&index| haystack[index..index + needle.len()] == *needle)
+    let end = start.saturating_add(needle.len()).min(haystack.len());
+    memmem::rfind(&haystack[..end], needle)
 }
 
 fn forward_offset(offset: Option<isize>, len: usize) -> usize {
@@ -936,25 +920,64 @@ fn forward_offset(offset: Option<isize>, len: usize) -> usize {
     }
 }
 
-fn backward_offset(offset: Option<isize>, len: usize) -> usize {
+fn backward_offset(offset: Option<isize>, len: usize) -> Option<usize> {
     match offset {
-        Some(offset) if offset < 0 => (len as isize + offset).max(0) as usize,
-        Some(offset) => (offset as usize).min(len),
-        None => len,
+        Some(offset) if offset < 0 => {
+            let start = len as isize + offset;
+            (start >= 0).then_some(start as usize)
+        },
+        Some(offset) => Some((offset as usize).min(len)),
+        None => Some(len),
     }
+}
+
+// Node takes the encoding in place of the offset, reads undefined as no offset
+// and null as zero, and truncates a fractional offset towards zero.
+fn search_offset<'js>(
+    ctx: &Ctx<'js>,
+    offset: Option<&Value<'js>>,
+    encoding: &mut Option<String>,
+) -> Result<Option<isize>> {
+    let Some(offset) = offset else {
+        return Ok(None);
+    };
+
+    if offset.is_undefined() {
+        return Ok(None);
+    }
+
+    if offset.is_null() {
+        return Ok(Some(0));
+    }
+
+    if let Some(label) = offset.as_string() {
+        *encoding = Some(label.to_string()?);
+        return Ok(None);
+    }
+
+    if let Some(number) = offset.as_number() {
+        return Ok(Some(number.trunc() as isize));
+    }
+
+    Err(Exception::throw_type(
+        ctx,
+        "The \"offset\" argument must be of type number",
+    ))
 }
 
 fn index_of<'js>(
     this: This<Object<'js>>,
     ctx: Ctx<'js>,
     needle: Value<'js>,
-    offset: Opt<isize>,
+    offset: Opt<Value<'js>>,
     encoding: Opt<String>,
 ) -> Result<i32> {
     let typed_array = TypedArray::<u8>::from_object(this.0)?;
     let haystack: &[u8] = unsafe { typed_array.as_slice() };
+    let mut encoding = encoding.0;
+    let offset = search_offset(&ctx, offset.0.as_ref(), &mut encoding)?;
     let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
-    let start = forward_offset(offset.0, haystack.len());
+    let start = forward_offset(offset, haystack.len());
 
     Ok(find_forward(haystack, &needle, start).map_or(-1, |index| index as i32))
 }
@@ -963,13 +986,18 @@ fn last_index_of<'js>(
     this: This<Object<'js>>,
     ctx: Ctx<'js>,
     needle: Value<'js>,
-    offset: Opt<isize>,
+    offset: Opt<Value<'js>>,
     encoding: Opt<String>,
 ) -> Result<i32> {
     let typed_array = TypedArray::<u8>::from_object(this.0)?;
     let haystack: &[u8] = unsafe { typed_array.as_slice() };
+    let mut encoding = encoding.0;
+    let offset = search_offset(&ctx, offset.0.as_ref(), &mut encoding)?;
     let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
-    let start = backward_offset(offset.0, haystack.len());
+
+    let Some(start) = backward_offset(offset, haystack.len()) else {
+        return Ok(-1);
+    };
 
     Ok(find_backward(haystack, &needle, start).map_or(-1, |index| index as i32))
 }
@@ -978,13 +1006,15 @@ fn includes<'js>(
     this: This<Object<'js>>,
     ctx: Ctx<'js>,
     needle: Value<'js>,
-    offset: Opt<isize>,
+    offset: Opt<Value<'js>>,
     encoding: Opt<String>,
 ) -> Result<bool> {
     let typed_array = TypedArray::<u8>::from_object(this.0)?;
     let haystack: &[u8] = unsafe { typed_array.as_slice() };
+    let mut encoding = encoding.0;
+    let offset = search_offset(&ctx, offset.0.as_ref(), &mut encoding)?;
     let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
-    let start = forward_offset(offset.0, haystack.len());
+    let start = forward_offset(offset, haystack.len());
 
     Ok(find_forward(haystack, &needle, start).is_some())
 }
