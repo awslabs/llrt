@@ -4,7 +4,9 @@ use std::{borrow::Cow, future::Future};
 
 use llrt_exceptions::DOMException;
 use llrt_utils::{bytes::ObjectBytes, result::ResultExt};
-use rquickjs::{ArrayBuffer, Class, Ctx, Exception, FromJs, Result, Value};
+use rquickjs::{
+    ArrayBuffer, CatchResultExt, Class, Ctx, Exception, FromJs, Result, ThrowResultExt, Value,
+};
 
 use crate::{
     provider::{modern, AesMode, CryptoProvider},
@@ -25,10 +27,10 @@ pub fn subtle_decrypt<'js>(
     key: Class<'js, CryptoKey<'js>>,
     data: ObjectBytes<'js>,
 ) -> impl Future<Output = Result<ArrayBuffer<'js>>> + 'js {
-    let prepared = prepare_encrypt_decrypt(&ctx, algorithm, key, data);
+    let prepared = prepare_encrypt_decrypt(&ctx, algorithm, key, data).catch(&ctx);
 
     async move {
-        let (algorithm, key, input) = prepared?;
+        let (algorithm, key, input) = prepared.throw(&ctx)?;
 
         let key = key.borrow();
         key.check_validity("decrypt").or_throw_dom(&ctx)?;
@@ -51,10 +53,10 @@ pub fn subtle_encrypt<'js>(
     key: Class<'js, CryptoKey<'js>>,
     data: ObjectBytes<'js>,
 ) -> impl Future<Output = Result<ArrayBuffer<'js>>> + 'js {
-    let prepared = prepare_encrypt_decrypt(&ctx, algorithm, key, data);
+    let prepared = prepare_encrypt_decrypt(&ctx, algorithm, key, data).catch(&ctx);
 
     async move {
-        let (algorithm, key, input) = prepared?;
+        let (algorithm, key, input) = prepared.throw(&ctx)?;
 
         let key = key.borrow();
         key.check_validity("encrypt").or_throw_dom(&ctx)?;

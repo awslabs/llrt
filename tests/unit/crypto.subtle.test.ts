@@ -2599,3 +2599,68 @@ fullCrypto("SubtileCrypto wrap/unwrap", () => {
     }
   }, 30000);
 });
+
+describe("SubtleCrypto preparation failures", () => {
+  it("rejects with the original error after another exception is caught", async () => {
+    const promise = crypto.subtle.digest("SHA256", new Uint8Array(1));
+    try {
+      // Deliberately throw while the digest promise is still pending.
+      // @ts-expect-error null is not an object
+      null.x;
+    } catch {}
+
+    const error = await promise.catch((reason) => reason);
+    expect(error).toBeInstanceOf(DOMException);
+    expect((error as DOMException).name).toBe("NotSupportedError");
+  });
+
+  it("rejects getPublicKey with its own error after another exception is caught", async () => {
+    const keyPair = await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ]);
+    const promise = crypto.subtle.getPublicKey(keyPair.publicKey, ["verify"]);
+    try {
+      // Deliberately throw while the getPublicKey promise is still pending.
+      // @ts-expect-error null is not an object
+      null.x;
+    } catch {}
+
+    const error = await promise.catch((reason) => reason);
+    expect(error).toBeInstanceOf(DOMException);
+    expect((error as DOMException).name).toBe("InvalidAccessError");
+  });
+
+  it("rejects an unknown encapsulation algorithm with a DOMException", async () => {
+    if (typeof crypto.subtle.encapsulateBits !== "function") {
+      return;
+    }
+    const keyPair = await crypto.subtle.generateKey("ML-KEM-512", true, [
+      "encapsulateBits",
+      "decapsulateBits",
+    ]);
+    const promise = crypto.subtle.encapsulateBits("nope", keyPair.publicKey);
+    try {
+      // @ts-expect-error null is not an object
+      null.x;
+    } catch {}
+
+    const error = await promise.catch((reason) => reason);
+    expect(error).toBeInstanceOf(DOMException);
+    expect((error as DOMException).name).toBe("NotSupportedError");
+  });
+
+  it("settles every promise when several fail at once", async () => {
+    const results = await Promise.allSettled([
+      crypto.subtle.digest("a", new Uint8Array(1)),
+      crypto.subtle.digest("b", new Uint8Array(1)),
+    ]);
+
+    for (const result of results) {
+      expect(result.status).toBe("rejected");
+      expect((result as PromiseRejectedResult).reason).toBeInstanceOf(
+        DOMException
+      );
+    }
+  });
+});
