@@ -9,7 +9,7 @@ use std::{
     time::Instant,
 };
 
-use http_body_util::{combinators::BoxBody, BodyExt, Full};
+use http_body_util::{BodyExt, Full};
 use hyper::{
     header::{HeaderMap, CONTENT_TYPE},
     http::header::HeaderName,
@@ -34,7 +34,7 @@ use crate::libs::{
 
 #[cfg(not(test))]
 use crate::modules::console::log_error;
-use crate::modules::https::{HyperClient, HTTP_CLIENT};
+use crate::modules::https::{full_body, HyperClient, HTTP_CLIENT};
 use llrt_utils::latch::Latch;
 
 const ENV_AWS_LAMBDA_FUNCTION_NAME: &str = "AWS_LAMBDA_FUNCTION_NAME";
@@ -294,7 +294,7 @@ async fn next_invocation<'js, 'a>(
         .method("GET")
         .uri(uri)
         .header(CONTENT_TYPE, "application/json")
-        .body(BoxBody::new(Full::default()))
+        .body(full_body(Full::default()))
         .or_throw(ctx)?;
 
     let res = client.request(req).await.or_throw(ctx)?;
@@ -369,7 +369,7 @@ async fn invoke_response<'js>(
         .method("POST")
         .uri([base_url, "/invocation/", request_id, "/response"].concat())
         .header(CONTENT_TYPE, "application/json")
-        .body(BoxBody::new(Full::from(bytes::Bytes::from(
+        .body(full_body(Full::from(bytes::Bytes::from(
             result_json.unwrap_or_default(),
         ))))
         .or_throw(ctx)?;
@@ -538,7 +538,7 @@ async fn post_error<'js>(
         // The error type is a JS class name and may contain non-ASCII, which
         // `http` rejects in `&str` conversions, so pass the raw bytes.
         .header(&HEADER_ERROR_TYPE, error_type.as_bytes())
-        .body(BoxBody::new(Full::from(bytes::Bytes::from(error_body))))
+        .body(full_body(Full::from(bytes::Bytes::from(error_body))))
         .or_throw(ctx)?;
     let res = client.request(req).await.or_throw(ctx)?;
     if res.status() != StatusCode::ACCEPTED {

@@ -1,7 +1,7 @@
-use std::convert::Infallible;
+use std::io;
 
 use bytes::Bytes;
-use http_body_util::combinators::BoxBody;
+use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper_util::{
     client::legacy::{connect::HttpConnector, Client},
     rt::{TokioExecutor, TokioTimer},
@@ -14,6 +14,14 @@ use crate::get_pool_idle_timeout;
 #[cfg(any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola"))]
 use crate::get_http_version;
 
+/// Request body of [`HyperClient`]. An error aborts the request instead of
+/// ending the body.
+pub type HttpBody = BoxBody<Bytes, io::Error>;
+
+pub fn full_body(body: Full<Bytes>) -> HttpBody {
+    body.map_err(|never| match never {}).boxed()
+}
+
 // Rustls-based TLS backends
 #[cfg(any(feature = "tls-ring", feature = "tls-aws-lc", feature = "tls-graviola"))]
 mod rustls_client {
@@ -25,8 +33,7 @@ mod rustls_client {
     #[cfg(feature = "http2")]
     use crate::HttpVersion;
 
-    pub type HyperClient =
-        Client<HttpsConnector<HttpConnector<CachedDnsResolver>>, BoxBody<Bytes, Infallible>>;
+    pub type HyperClient = Client<HttpsConnector<HttpConnector<CachedDnsResolver>>, HttpBody>;
 
     pub static HTTP_CLIENT: Lazy<Result<HyperClient, Box<dyn std::error::Error + Send + Sync>>> =
         Lazy::new(|| build_client(None));
@@ -75,8 +82,7 @@ mod openssl_client {
     use llrt_tls::TLS_CONFIG;
     use openssl::ssl::SslConnectorBuilder;
 
-    pub type HyperClient =
-        Client<HttpsConnector<HttpConnector<CachedDnsResolver>>, BoxBody<Bytes, Infallible>>;
+    pub type HyperClient = Client<HttpsConnector<HttpConnector<CachedDnsResolver>>, HttpBody>;
 
     pub static HTTP_CLIENT: Lazy<Result<HyperClient, Box<dyn std::error::Error + Send + Sync>>> =
         Lazy::new(|| build_client(None));

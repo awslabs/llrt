@@ -534,9 +534,7 @@ describe("fetch", () => {
     const res = await fetch(streamingUrl);
     await res.text();
 
-    const mod = await import(
-      `${process.cwd()}/fixtures/primitive-handler.mjs`
-    );
+    const mod = await import(`${process.cwd()}/fixtures/primitive-handler.mjs`);
     expect(mod.handler()).toEqual("hello");
   });
 
@@ -545,9 +543,7 @@ describe("fetch", () => {
     const reader = res.body.getReader();
     await reader.read();
 
-    const mod = await import(
-      `${process.cwd()}/fixtures/throwing-handler.mjs`
-    );
+    const mod = await import(`${process.cwd()}/fixtures/throwing-handler.mjs`);
     expect(typeof mod.handler).toEqual("function");
   });
 
@@ -794,4 +790,252 @@ describe("fetch non-ascii header values", () => {
 
     expect(await res.text()).toEqual("before-æøå-after");
   });
+});
+
+describe("fetch with a streaming body that is interrupted", () => {
+  type Upload = { body: string; ended: boolean };
+
+  const encoder = new TextEncoder();
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  let uploadServer: net.Server;
+  let uploadUrl: string;
+  let readUploads = true;
+  let unreadSocket: net.Socket | undefined;
+  // By request path, as a connection can close after its test
+  const onUpload = new Map<string, (upload: Upload) => void>();
+
+  beforeAll((done) => {
+    uploadServer = net.createServer((socket) => {
+      let request = "";
+      let closed = false;
+      const body = () => request.slice(request.indexOf("\r\n\r\n") + 4);
+      const onClose = () => {
+        if (!closed) {
+          closed = true;
+          onUpload.get(request.split(" ")[1])?.({
+            body: body(),
+            ended: request.endsWith("0\r\n\r\n"),
+          });
+        }
+      };
+      socket.on("error", onClose);
+      socket.on("close", onClose);
+      if (!readUploads) {
+        unreadSocket = socket;
+        return;
+      }
+      socket.on("data", (data) => {
+        request += data.toString();
+        if (
+          request.endsWith("0\r\n\r\n") ||
+          (/content-length: 10\r\n/i.test(request) && body().length === 10)
+        ) {
+          socket.write(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+          );
+          socket.end();
+        }
+      });
+    });
+    uploadServer.listen(() => {
+      const { address, port } =
+        uploadServer.address()! as any as net.AddressInfo;
+      const host = IS_WINDOWS ? "localhost" : address;
+      uploadUrl = `http://${host}:${port}/`;
+      done();
+    });
+  });
+
+  afterAll(() => {
+    uploadServer?.close();
+  });
+
+  // Points `uploadUrl` to a new path and waits for its connection to close
+  const nextUpload = () => {
+    const path = `/${onUpload.size}`;
+    uploadUrl = new URL(path, uploadUrl).href;
+    return new Promise<Upload>((resolve) => {
+      onUpload.set(path, resolve);
+    });
+  };
+
+  // Never ends on its own
+  const endlessStream = (cancel: (reason: any) => void, chunk = "part") =>
+    new ReadableStream({
+      async pull(controller) {
+        await sleep(5);
+        controller.enqueue(encoder.encode(chunk));
+      },
+      cancel,
+    });
+
+  const upload = (body: ReadableStream, init: RequestInit = {}) =>
+    fetch(uploadUrl, { method: "POST", body, duplex: "half", ...init } as any);
+
+  const rejection = async (promise: Promise<any>) => {
+    try {
+      await promise;
+    } catch (error) {
+      return error as any;
+    }
+    throw new Error("Expected a rejection");
+  };
+
+  for (const [name, fail] of [
+    ["errors", (c: any) => c.error(new Error("disk read failed"))],
+    ["has an invalid chunk", (c: any) => c.enqueue("not bytes")],
+  ] as const) {
+    it(`should not end the body when the stream ${name}`, async () => {
+      // The end of the body used to race with the rejection
+      for (let i = 0; i < 20; i++) {
+        const received = nextUpload();
+        let parts = 0;
+        const stream = new ReadableStream({
+          async pull(controller) {
+            await sleep(1);
+            if (parts++ < 2) {
+              controller.enqueue(encoder.encode(`part${parts}`));
+            } else {
+              fail(controller);
+            }
+          },
+        });
+
+        const error = await rejection(upload(stream));
+        expect(error).toBeInstanceOf(TypeError);
+        expect((await received).ended).toBe(false);
+      }
+    });
+  }
+
+  it("should abort while the body is sent", async () => {
+    const received = nextUpload();
+    const reason = new Error("stop");
+    const controller = new AbortController();
+    let cancelReason;
+    setTimeout(() => controller.abort(reason), 50);
+
+    const error = await rejection(
+      upload(
+        endlessStream((r) => {
+          cancelReason = r;
+        }),
+        { signal: controller.signal }
+      )
+    );
+    expect(error).toBe(reason);
+
+    const { body, ended } = await received;
+    expect(body).toContain("part");
+    expect(ended).toBe(false);
+    expect(cancelReason).toBe(reason);
+  });
+
+  it("should abort while the source has no data", async () => {
+    const received = nextUpload();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode("part"));
+      },
+    });
+
+    const error = await rejection(
+      upload(stream, { signal: AbortSignal.timeout(50) })
+    );
+    expect(error.name).toEqual("TimeoutError");
+    expect((await received).ended).toBe(false);
+  });
+
+  it("should abort while the server does not read the body", async () => {
+    const controller = new AbortController();
+    let cancelReason;
+    readUploads = false;
+    setTimeout(() => controller.abort("stop"), 300);
+
+    try {
+      const stream = new ReadableStream({
+        pull(c) {
+          c.enqueue(new Uint8Array(64 * 1024));
+        },
+        cancel(r) {
+          cancelReason = r;
+        },
+      });
+      const error = await rejection(
+        upload(stream, { signal: controller.signal })
+      );
+      expect(error).toEqual("stop");
+      await sleep(50);
+      expect(cancelReason).toEqual("stop");
+    } finally {
+      readUploads = true;
+      unreadSocket?.destroy();
+    }
+  });
+
+  it("should not send the body if the signal is already aborted", async () => {
+    let cancelReason;
+    const error = await rejection(
+      upload(
+        endlessStream((r) => {
+          cancelReason = r;
+        }),
+        { signal: AbortSignal.abort("stop") }
+      )
+    );
+    expect(error).toEqual("stop");
+    await sleep(50);
+    expect(cancelReason).toEqual("stop");
+  });
+
+  it("should use the signal of a Request", async () => {
+    const received = nextUpload();
+    const controller = new AbortController();
+    const request = new Request(uploadUrl, {
+      method: "POST",
+      body: endlessStream(() => {}),
+      duplex: "half",
+      signal: controller.signal,
+    } as any);
+    setTimeout(() => controller.abort("stop"), 50);
+
+    expect(await rejection(fetch(request))).toEqual("stop");
+    expect((await received).ended).toBe(false);
+  });
+
+  for (const headers of [{}, { "content-length": "10" }] as const) {
+    const name = "content-length" in headers ? "content-length" : "chunked";
+    it(`should send a complete body with a signal (${name})`, async () => {
+      const received = nextUpload();
+      const controller = new AbortController();
+      let cancelled = false;
+      let parts = 0;
+      const stream = new ReadableStream({
+        async pull(c) {
+          await sleep(5);
+          if (parts++ < 2) {
+            c.enqueue(encoder.encode(`part${parts}`));
+          } else {
+            c.close();
+          }
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+
+      const res = await upload(stream, { headers, signal: controller.signal });
+      expect(await res.text()).toEqual("ok");
+      expect((await received).body).toEqual(
+        name === "chunked"
+          ? "5\r\npart1\r\n5\r\npart2\r\n0\r\n\r\n"
+          : "part1part2"
+      );
+      await sleep(20);
+      controller.abort();
+      await sleep(20);
+      expect(cancelled).toBe(false);
+    });
+  }
 });
