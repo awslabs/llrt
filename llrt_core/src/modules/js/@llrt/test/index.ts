@@ -500,7 +500,7 @@ class TestServer {
   shutdown() {
     this.shutdownPending = false;
     this.server?.close(() => {
-      process.exit(0);
+      process.exit(process.exitCode ?? 0);
     });
   }
   handleTestError(workerId: number, error: any, ended: number) {
