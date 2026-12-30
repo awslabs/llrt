@@ -4,7 +4,7 @@
 use std::future::Future;
 
 use llrt_exceptions::DOMException;
-use rquickjs::{Array, Class, Ctx, Result};
+use rquickjs::{Array, CatchResultExt, Class, Ctx, Result, ThrowResultExt};
 
 use crate::{
     provider::{modern, CryptoProvider, RsaJwkImport},
@@ -38,10 +38,11 @@ pub fn subtle_get_public_key<'js>(
             key.algorithm
                 .validate_public_usages(&ctx, &key.name, &usages)
         }
-    };
+    }
+    .catch(&ctx);
 
     async move {
-        let usages = prepared?;
+        let usages = prepared.throw(&ctx)?;
         let (name, algorithm, public_key) = {
             let key = key.borrow();
             let public_key = match &key.algorithm {

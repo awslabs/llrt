@@ -4,7 +4,9 @@
 use std::future::Future;
 
 use llrt_utils::bytes::ObjectBytes;
-use rquickjs::{Array, ArrayBuffer, Class, Ctx, Object, Result, Value};
+use rquickjs::{
+    Array, ArrayBuffer, CatchResultExt, Class, Ctx, Object, Result, ThrowResultExt, Value,
+};
 
 use crate::provider::{modern, HybridKemVariant, MlKemVariant};
 
@@ -116,10 +118,10 @@ pub fn subtle_encapsulate_bits<'js>(
     algorithm: Value<'js>,
     key: Class<'js, CryptoKey<'js>>,
 ) -> impl Future<Output = Result<Object<'js>>> + 'js {
-    let prepared = normalize_encapsulation_algorithm(&ctx, algorithm);
+    let prepared = normalize_encapsulation_algorithm(&ctx, algorithm).catch(&ctx);
 
     async move {
-        let algorithm = prepared?;
+        let algorithm = prepared.throw(&ctx)?;
         let (ciphertext, shared_key) = {
             let key = key.borrow();
             check_encapsulation_key(&ctx, &key, algorithm, "encapsulateBits", KeyKind::Public)?;
@@ -139,17 +141,18 @@ pub fn subtle_decapsulate_bits<'js>(
     key: Class<'js, CryptoKey<'js>>,
     ciphertext: ObjectBytes<'js>,
 ) -> impl Future<Output = Result<ArrayBuffer<'js>>> + 'js {
-    let prepared: Result<_> = (|| {
+    let prepared = (|| {
         let algorithm = normalize_encapsulation_algorithm(&ctx, algorithm)?;
         let ciphertext = ciphertext
             .as_bytes_opt()
             .map(<[u8]>::to_vec)
             .unwrap_or_default();
         Ok((algorithm, ciphertext))
-    })();
+    })()
+    .catch(&ctx);
 
     async move {
-        let (algorithm, ciphertext) = prepared?;
+        let (algorithm, ciphertext) = prepared.throw(&ctx)?;
         let shared_key = {
             let key = key.borrow();
             check_encapsulation_key(&ctx, &key, algorithm, "decapsulateBits", KeyKind::Private)?;
@@ -169,10 +172,10 @@ pub fn subtle_encapsulate_key<'js>(
     extractable: bool,
     usages: Array<'js>,
 ) -> impl Future<Output = Result<Object<'js>>> + 'js {
-    let prepared = normalize_encapsulation_algorithm(&ctx, algorithm);
+    let prepared = normalize_encapsulation_algorithm(&ctx, algorithm).catch(&ctx);
 
     async move {
-        let algorithm = prepared?;
+        let algorithm = prepared.throw(&ctx)?;
         let (ciphertext, shared_key) = {
             let key = key.borrow();
             check_encapsulation_key(&ctx, &key, algorithm, "encapsulateKey", KeyKind::Public)?;
@@ -196,17 +199,18 @@ pub fn subtle_decapsulate_key<'js>(
     extractable: bool,
     usages: Array<'js>,
 ) -> impl Future<Output = Result<Class<'js, CryptoKey<'js>>>> + 'js {
-    let prepared: Result<_> = (|| {
+    let prepared = (|| {
         let algorithm = normalize_encapsulation_algorithm(&ctx, algorithm)?;
         let ciphertext = ciphertext
             .as_bytes_opt()
             .map(<[u8]>::to_vec)
             .unwrap_or_default();
         Ok((algorithm, ciphertext))
-    })();
+    })()
+    .catch(&ctx);
 
     async move {
-        let (algorithm, ciphertext) = prepared?;
+        let (algorithm, ciphertext) = prepared.throw(&ctx)?;
         let shared_key = {
             let key = key.borrow();
             check_encapsulation_key(&ctx, &key, algorithm, "decapsulateKey", KeyKind::Private)?;

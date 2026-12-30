@@ -2614,6 +2614,42 @@ describe("SubtleCrypto preparation failures", () => {
     expect((error as DOMException).name).toBe("NotSupportedError");
   });
 
+  it("rejects getPublicKey with its own error after another exception is caught", async () => {
+    const keyPair = await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ]);
+    const promise = crypto.subtle.getPublicKey(keyPair.publicKey, ["verify"]);
+    try {
+      // Deliberately throw while the getPublicKey promise is still pending.
+      // @ts-expect-error null is not an object
+      null.x;
+    } catch {}
+
+    const error = await promise.catch((reason) => reason);
+    expect(error).toBeInstanceOf(DOMException);
+    expect((error as DOMException).name).toBe("InvalidAccessError");
+  });
+
+  it("rejects an unknown encapsulation algorithm with a DOMException", async () => {
+    if (typeof crypto.subtle.encapsulateBits !== "function") {
+      return;
+    }
+    const keyPair = await crypto.subtle.generateKey("ML-KEM-512", true, [
+      "encapsulateBits",
+      "decapsulateBits",
+    ]);
+    const promise = crypto.subtle.encapsulateBits("nope", keyPair.publicKey);
+    try {
+      // @ts-expect-error null is not an object
+      null.x;
+    } catch {}
+
+    const error = await promise.catch((reason) => reason);
+    expect(error).toBeInstanceOf(DOMException);
+    expect((error as DOMException).name).toBe("NotSupportedError");
+  });
+
   it("settles every promise when several fail at once", async () => {
     const results = await Promise.allSettled([
       crypto.subtle.digest("a", new Uint8Array(1)),

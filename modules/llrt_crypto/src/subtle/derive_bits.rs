@@ -4,7 +4,9 @@ use std::future::Future;
 
 use llrt_exceptions::DOMException;
 use llrt_utils::result::ResultExt;
-use rquickjs::{prelude::Opt, ArrayBuffer, CatchResultExt, Class, Ctx, FromJs, Result, Value};
+use rquickjs::{
+    prelude::Opt, ArrayBuffer, CatchResultExt, Class, Ctx, FromJs, Result, ThrowResultExt, Value,
+};
 
 use crate::{provider::CryptoProvider, CRYPTO_PROVIDER};
 
@@ -24,16 +26,10 @@ pub fn subtle_derive_bits<'js>(
     base_key: Class<'js, CryptoKey<'js>>,
     length: Opt<Value<'js>>,
 ) -> impl Future<Output = Result<ArrayBuffer<'js>>> + 'js {
-    // Capture a preparation failure as a value while the context is still here: the
-    // pending exception can be replaced or cleared before the future is polled, and
-    // the rejection would then carry an uninitialized value.
     let prepared = DeriveAlgorithm::from_js(&ctx, algorithm).catch(&ctx);
 
     async move {
-        let algorithm = match prepared {
-            Ok(value) => value,
-            Err(err) => return Err(err.throw(&ctx)),
-        };
+        let algorithm = prepared.throw(&ctx)?;
 
         let base_key = base_key.borrow();
         base_key.check_validity("deriveBits").or_throw_dom(&ctx)?;
