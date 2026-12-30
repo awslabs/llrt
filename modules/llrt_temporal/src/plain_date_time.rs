@@ -16,7 +16,8 @@ use crate::utils::date_time::DateTimeExt;
 use crate::utils::date_time_round::DateTimeRoundOption;
 use crate::utils::span::SpanExt;
 use crate::utils::time::fill_from_iter as fill_time_from_iter;
-use crate::utils::{get_overflow, parse_temporal_calendar};
+use crate::utils::time_zone::parse_temporal_time_zone_value;
+use crate::utils::{get_disambiguation, get_overflow, parse_temporal_calendar};
 
 use super::calendar::{split_calendar_annotation, Calendar, CalendarDateFields, CalendarOps};
 use super::duration::Duration;
@@ -136,8 +137,18 @@ impl PlainDateTime {
         self.inner.to_string()
     }
 
-    fn to_zoned_date_time(&self, ctx: Ctx<'_>, tz: String) -> Result<ZonedDateTime> {
-        let zoned = self.inner.in_tz(&tz).or_throw_range(&ctx, "")?;
+    fn to_zoned_date_time(
+        &self,
+        ctx: Ctx<'_>,
+        tz: Value<'_>,
+        options: Opt<Value<'_>>,
+    ) -> Result<ZonedDateTime> {
+        let tz = parse_temporal_time_zone_value(&ctx, &tz)?;
+        let disambiguation = get_disambiguation(&ctx, options.0.as_ref())?;
+        let zoned = tz
+            .into_ambiguous_zoned_datetime(self.inner)
+            .disambiguate(disambiguation)
+            .or_throw_range(&ctx, "")?;
         let ca = self.ca.clone();
         Ok(ZonedDateTime::new_object(zoned, ca))
     }
