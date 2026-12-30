@@ -71,11 +71,9 @@ impl SharedUrl {
     }
 
     fn pairs_mut(&mut self) -> &mut Vec<(String, String)> {
-        if self.pairs.is_none() {
-            let parsed = self.url.query_pairs().into_owned().collect();
-            self.pairs = Some(parsed);
-        }
-        self.pairs.as_mut().unwrap()
+        let url = &self.url;
+        self.pairs
+            .get_or_insert_with(|| url.query_pairs().into_owned().collect())
     }
 }
 
@@ -283,17 +281,15 @@ impl<'js> URLSearchParams {
         self.with_pairs_mut(true, |pairs| {
             let mut found = false;
             pairs.retain_mut(|(k, v)| {
-                if *k == key {
-                    if !found {
-                        *v = value.clone();
-                        found = true;
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    true
+                if *k != key {
+                    return true;
                 }
+                if found {
+                    return false;
+                }
+                v.clone_from(&value);
+                found = true;
+                true
             });
             if !found {
                 pairs.push((key, value));
