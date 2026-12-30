@@ -111,16 +111,14 @@ fn borrowed<'a>((k, v): &'a (String, String)) -> (Cow<'a, str>, Cow<'a, str>) {
     (Cow::Borrowed(k), Cow::Borrowed(v))
 }
 
-fn normalize_query(query: String) -> String {
+fn normalize_query(mut query: String) -> String {
     // A single leading '?' is skipped per the URLSearchParams spec; the
     // rest is parsed as application/x-www-form-urlencoded, so characters
-    // like '#' stay literal rather than act as URL delimiters. Tabs and
-    // newlines are dropped, as `Url::set_query` does.
-    let stripped = query.strip_prefix('?').unwrap_or(&query);
-    if stripped.len() == query.len() && !query.contains(['\t', '\n', '\r']) {
-        return query;
+    // like '#', tabs and newlines stay literal.
+    if query.starts_with('?') {
+        query.remove(0);
     }
-    stripped.replace(['\t', '\n', '\r'], "")
+    query
 }
 
 fn serialize_pairs(pairs: &mut PairsIter<'_>) -> String {
@@ -1183,7 +1181,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_new_string_drops_tabs_and_newlines() {
+    async fn test_new_string_keeps_tabs_and_newlines() {
         test_sync_with(|ctx| {
             setup(&ctx);
             let result = ctx
@@ -1195,7 +1193,7 @@ mod tests {
                 )
                 .catch(&ctx)
                 .unwrap();
-            assert_eq!(result, "2|a=1&b=2");
+            assert_eq!(result, "\n2\r|a=1%09&b=%0A2%0D");
             Ok(())
         })
         .await
