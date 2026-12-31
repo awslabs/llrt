@@ -123,8 +123,8 @@ fn get_input_bytes<'js>(
         return ObjectBytes::from(ctx, &data);
     }
     let encoding = encoding
-        .and_then(Value::into_string)
-        .map(|encoding| encoding.to_string())
+        .filter(Value::is_string)
+        .map(get_lossy_string)
         .transpose()?;
     let encoder = encoding
         .as_deref()

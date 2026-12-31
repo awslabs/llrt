@@ -19,7 +19,7 @@ declare module "crypto" {
   type BinaryLike = string | QuickJS.ArrayBufferView;
   type BinaryToTextEncoding = "base64" | "base64url" | "hex" | "binary";
   type CharacterEncoding = "utf8" | "utf-8" | "utf16le" | "utf-16le" | "latin1";
-  type LegacyCharacterEncoding = "ascii";
+  type LegacyCharacterEncoding = "ascii" | "ucs2" | "ucs-2";
   type Encoding =
     | BinaryToTextEncoding
     | CharacterEncoding

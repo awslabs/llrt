@@ -161,6 +161,24 @@ describe("Hashing", () => {
     }
   });
 
+  it("should use utf8 for an input encoding with a lone surrogate", () => {
+    for (const encoding of ["\ud800", "hex\udc00"] as any[]) {
+      const hash = createHash("sha256")
+        .update("caf\u00e9", encoding)
+        .digest("hex");
+      expect(hash).toEqual(
+        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e"
+      );
+
+      const hmac = createHmac("sha256", "key")
+        .update("caf\u00e9", encoding)
+        .digest("hex");
+      expect(hmac).toEqual(
+        "d16d57e1f4e2beb8dfeb4c1f56a05ba9d1df33457de1058444369792bc7d8a78"
+      );
+    }
+  });
+
   it("should ignore the input encoding for binary data", () => {
     let hash = createHash("sha256")
       .update(new Uint8Array([1, 2, 3]) as any, "hex")
