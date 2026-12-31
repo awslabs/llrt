@@ -115,11 +115,22 @@ impl Encoder {
             .cloned()
     }
 
-    /// The `encoding` argument of `new StringDecoder()`. Names are looked up
-    /// with `from_label`, and an unknown name throws Node.js's
-    /// `TypeError: Unknown encoding: ...`.
-    pub fn for_string_decoder(ctx: &Ctx<'_>, encoding: &str) -> rquickjs::Result<Self> {
-        Self::from_label(encoding).map_err(|_| unknown_encoding(ctx, encoding))
+    /// The `encoding` argument of `new StringDecoder()`. `undefined`, `null` and
+    /// `""` mean UTF-8. Anything else must name a Buffer encoding (see
+    /// `for_buffer`), or it throws Node.js's `TypeError: Unknown encoding: ...`.
+    pub fn for_string_decoder<'js>(
+        ctx: &Ctx<'js>,
+        encoding: Option<Value<'js>>,
+    ) -> rquickjs::Result<Self> {
+        let Some(encoding) = encoding.filter(|value| !value.is_undefined() && !value.is_null())
+        else {
+            return Ok(Self::Utf8);
+        };
+        let Coerced(name) = encoding.get::<Coerced<String>>()?;
+        if name.is_empty() {
+            return Ok(Self::Utf8);
+        }
+        Self::for_buffer(ctx, &name)
     }
 
     /// The `encoding` argument of Node.js `writable.write()`. Any falsy value

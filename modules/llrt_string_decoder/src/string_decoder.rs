@@ -3,7 +3,7 @@
 use llrt_buffer::ArrayBufferView;
 use llrt_encoding::Encoder;
 use llrt_utils::result::ResultExt;
-use rquickjs::{function::Opt, CString, Ctx, Exception, Result, Utf8};
+use rquickjs::{function::Opt, Ctx, Exception, Result, Value};
 
 #[derive(rquickjs::class::Trace, rquickjs::JsLifetime)]
 #[rquickjs::class]
@@ -31,7 +31,7 @@ impl StringDecoder {
 
         if matches!(
             self.encoder,
-            Encoder::Utf8 | Encoder::Utf16le | Encoder::Base64
+            Encoder::Utf8 | Encoder::Utf16le | Encoder::Base64 | Encoder::Base64Url
         ) {
             // See if we want bytes to finish a character from the previous
             // chunk; if so, copy the new bytes to the missing bytes buffer
@@ -164,7 +164,7 @@ impl StringDecoder {
                         self.buffered_bytes = 2;
                         self.missing_bytes = 2;
                     }
-                } else if matches!(self.encoder, Encoder::Base64) {
+                } else if matches!(self.encoder, Encoder::Base64 | Encoder::Base64Url) {
                     self.buffered_bytes = data.len() % 3;
                     if self.buffered_bytes > 0 {
                         self.missing_bytes = 3 - self.buffered_bytes;
@@ -228,10 +228,8 @@ impl StringDecoder {
 #[rquickjs::methods(rename_all = "camelCase")]
 impl StringDecoder {
     #[qjs(constructor)]
-    pub fn new(ctx: Ctx<'_>, encoding: Opt<CString<'_, Utf8>>) -> Result<Self> {
-        let encoding = encoding.0.as_ref().map(|e| e.as_str()).unwrap_or("utf-8");
-
-        let encoder = Encoder::for_string_decoder(&ctx, encoding)?;
+    pub fn new<'js>(ctx: Ctx<'js>, encoding: Opt<Value<'js>>) -> Result<Self> {
+        let encoder = Encoder::for_string_decoder(&ctx, encoding.0)?;
 
         Ok(Self {
             encoder,
@@ -243,7 +241,11 @@ impl StringDecoder {
 
     #[qjs(get)]
     pub fn encoding(&self) -> &str {
-        self.encoder.as_label()
+        match self.encoder {
+            Encoder::Utf8 => "utf8",
+            Encoder::Utf16le => "utf16le",
+            _ => self.encoder.as_label(),
+        }
     }
 
     pub fn end(&mut self, ctx: Ctx<'_>, buffer: Opt<ArrayBufferView<'_>>) -> Result<String> {
