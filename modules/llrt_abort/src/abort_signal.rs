@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::sync::{Arc, RwLock};
 
-use llrt_events::{Emitter, EventEmitter, EventList};
+use llrt_events::{event::Event, Emitter, EventEmitter, EventList};
 use llrt_exceptions::{DOMException, DOMExceptionName};
 use llrt_utils::mc_oneshot;
 use rquickjs::{
@@ -174,7 +174,8 @@ impl<'js> AbortSignal<'js> {
         borrow.reason = Some(reason.clone());
         borrow.sender.send(reason);
         drop(borrow);
-        Self::emit_str(this.0, &ctx, "abort", vec![], false)?;
+        let event = Class::instance(ctx.clone(), Event::new("abort".into(), Opt(None))?)?;
+        Self::emit_str(this.0, &ctx, "abort", vec![event.into_value()], false)?;
         Ok(())
     }
 
