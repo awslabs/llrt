@@ -179,6 +179,45 @@ describe("Hashing", () => {
     }
   });
 
+  it("should accept the ucs2, ucs-2, binary and ascii input encodings", () => {
+    const utf16le = [
+      "8c9f3eed8d0b4c75bdde53bf22d847cb5a1b1318e9d5ce0186142c5602ca9baa",
+      "4b09263f94cd259ce8b833e5226b6ff3aeb3d60747698e94d83fae9564309124",
+    ];
+    const latin1 = [
+      "dafd66c0b98965e688be1fc12942c09f0350e6be0685017c3f234e97d0adc92e",
+      "c4ec4a7750c4d6ba8a3b8945cd7b4bf01a6599ca047d13dc7ef8857d02a78d3a",
+    ];
+    for (const [encoding, expected] of [
+      ["ucs2", utf16le],
+      ["ucs-2", utf16le],
+      ["binary", latin1],
+      ["ascii", latin1],
+    ] as const) {
+      const digests = [createHash("sha256"), createHmac("sha256", "key")].map(
+        (hash) => hash.update("caf\u00e9", encoding).digest("hex")
+      );
+      expect(digests).toEqual(expected);
+    }
+  });
+
+  it("should keep the earlier data when an update rejects odd-length hex", () => {
+    for (const [hash, expected] of [
+      [
+        createHash("sha256"),
+        "ab530a13e45914982b79f9b7e3fba994cfd1f3fb22f71cea1afbf02b460c6d1d",
+      ],
+      [
+        createHmac("sha256", "key"),
+        "6e9ef29b75fffc5b7abae527d58fdadb2fe42e7219011976917343065f58ed4a",
+      ],
+    ] as const) {
+      hash.update("mess");
+      expect(() => hash.update("616", "hex")).toThrow();
+      expect(hash.update("616765", "hex").digest("hex")).toEqual(expected);
+    }
+  });
+
   it("should ignore the input encoding for binary data", () => {
     let hash = createHash("sha256")
       .update(new Uint8Array([1, 2, 3]) as any, "hex")
