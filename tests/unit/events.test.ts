@@ -172,6 +172,28 @@ describe("AbortSignal & AbortController", () => {
     expect(new_signal.aborted).toBe(true);
   });
 
+  it("should pass an Event to abort listeners", async () => {
+    const controller = new AbortController();
+    const events: Event[] = [];
+    controller.signal.onabort = (event) => events.push(event);
+    controller.signal.addEventListener("abort", (event) => events.push(event));
+    AbortSignal.any([controller.signal]).addEventListener("abort", (event) =>
+      events.push(event)
+    );
+    controller.abort();
+
+    expect(events.length).toEqual(3);
+    for (const event of events) {
+      expect(event).toBeInstanceOf(Event);
+      expect(event.type).toEqual("abort");
+    }
+
+    const event = await new Promise<Event>((resolve) => {
+      AbortSignal.timeout(5).addEventListener("abort", resolve);
+    });
+    expect(event.type).toEqual("abort");
+  });
+
   it("should only emit aborted once", () => {
     let ctrl = new AbortController();
     let count = 0;
