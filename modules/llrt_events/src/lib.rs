@@ -17,7 +17,7 @@ use rquickjs::{
     class::{JsClass, Trace, Tracer},
     module::{Declarations, Exports, ModuleDef},
     prelude::{Func, Opt, Rest, This},
-    CatchResultExt, Class, Ctx, Exception, Function, JsLifetime, Object, Result,
+    CatchResultExt, Class, Coerced, Ctx, Error, Exception, Function, JsLifetime, Object, Result,
     String as JsString, Symbol, Value,
 };
 use tracing::trace;
@@ -35,14 +35,13 @@ pub enum EventKey<'js> {
 }
 
 impl<'js> EventKey<'js> {
-    fn from_value(ctx: &Ctx, value: Value<'js>) -> Result<Self> {
-        if value.is_string() {
-            let key: String = value.get()?;
-            Ok(EventKey::String(key.into()))
-        } else {
-            let sym = value.into_symbol().ok_or("Not a symbol").or_throw(ctx)?;
-            Ok(EventKey::Symbol(sym))
+    fn from_value(value: Value<'js>) -> Result<Self> {
+        if let Some(symbol) = value.as_symbol() {
+            return Ok(EventKey::Symbol(symbol.clone()));
         }
+        // Like property keys, all other names are converted to strings
+        let Coerced(key) = value.get::<Coerced<String>>()?;
+        Ok(EventKey::String(key.into()))
     }
 }
 
@@ -259,10 +258,10 @@ where
         let events = Self::resolve_events_from(&ctx, &this)?;
         let mut events = events.write().or_throw(&ctx)?;
 
-        let key = EventKey::from_value(&ctx, event)?;
+        let key = EventKey::from_value(event)?;
         if let Some(index) = events.iter_mut().position(|(k, _)| k == &key) {
             let items = &mut events[index].1;
-            if let Some(pos) = items.iter().position(|item| item.callback == listener) {
+            if let Some(pos) = items.iter().rposition(|item| item.callback == listener) {
                 items.remove(pos);
                 if items.is_empty() {
                     events.remove(index);
@@ -354,7 +353,7 @@ where
     ) -> Result<Object<'js>> {
         let events = Self::resolve_events_from(&ctx, &this)?;
         let mut events = events.write().or_throw(&ctx)?;
-        let key = EventKey::from_value(&ctx, event)?;
+        let key = EventKey::from_value(event)?;
         let mut is_new = false;
 
         let items = match events.iter_mut().find(|(k, _)| k == &key) {
@@ -389,14 +388,14 @@ where
     }
 
     #[allow(dead_code)]
-    fn has_listener(&self, ctx: Ctx<'js>, event: Value<'js>) -> Result<bool> {
-        let key = EventKey::from_value(&ctx, event)?;
+    fn has_listener(&self, _ctx: Ctx<'js>, event: Value<'js>) -> Result<bool> {
+        let key = EventKey::from_value(event)?;
         Ok(has_key(self.get_event_list(), key))
     }
 
     #[allow(dead_code)]
-    fn get_listeners(&self, ctx: &Ctx<'js>, event: Value<'js>) -> Result<Vec<Function<'js>>> {
-        let key = EventKey::from_value(ctx, event)?;
+    fn get_listeners(&self, _ctx: &Ctx<'js>, event: Value<'js>) -> Result<Vec<Function<'js>>> {
+        let key = EventKey::from_value(event)?;
         Ok(find_all_listeners(self.get_event_list(), key))
     }
 
@@ -414,7 +413,7 @@ where
     ) -> Result<bool> {
         let events = Self::resolve_events_from(ctx, &this)?;
         let mut events = events.write().or_throw(ctx)?;
-        let key = EventKey::from_value(ctx, event)?;
+        let key = EventKey::from_value(event)?;
 
         if let Some(index) = events.iter_mut().position(|(k, _)| k == &key) {
             let items = &mut events[index].1;
@@ -464,7 +463,15 @@ where
         event: Value<'js>,
         args: Rest<Value<'js>>,
     ) -> Result<bool> {
-        Self::do_emit(event, this, &ctx, args, false)
+        let is_error = event
+            .as_string()
+            .is_some_and(|event| event.to_string().is_ok_and(|event| event == "error"));
+        let error = args.first().cloned();
+        let emitted = Self::do_emit(event, this, &ctx, args, false)?;
+        if is_error && !emitted {
+            return Err(throw_unhandled_error(&ctx, error));
+        }
+        Ok(emitted)
     }
 
     fn evt_dispatch_event(
@@ -500,7 +507,7 @@ where
         listener: Opt<Value<'js>>,
     ) -> Result<usize> {
         let events = Self::resolve_events_from(&ctx, &this)?;
-        let key = EventKey::from_value(&ctx, event)?;
+        let key = EventKey::from_value(event)?;
         let events = events.read().or_throw(&ctx)?;
         let items = events.iter().find(|(k, _)| k == &key).map(|(_, i)| i);
         Ok(match (items, listener.0.and_then(|l| l.into_function())) {
@@ -518,7 +525,7 @@ where
         event: Value<'js>,
     ) -> Result<Vec<Function<'js>>> {
         let events = Self::resolve_events_from(&ctx, &this)?;
-        let key = EventKey::from_value(&ctx, event)?;
+        let key = EventKey::from_value(event)?;
         Ok(find_all_listeners(events, key))
     }
 
@@ -556,13 +563,35 @@ where
         let mut events = events.write().or_throw(&ctx)?;
         match event.0 {
             Some(event) if !event.is_undefined() => {
-                let key = EventKey::from_value(&ctx, event)?;
+                let key = EventKey::from_value(event)?;
                 events.retain(|(k, _)| k != &key);
             },
             _ => events.clear(),
         }
         Ok(this.0)
     }
+}
+
+/// An "error" event without a listener throws its argument, or an error with
+/// Node.js's code `ERR_UNHANDLED_ERROR` if the argument is not an error.
+fn throw_unhandled_error<'js>(ctx: &Ctx<'js>, error: Option<Value<'js>>) -> Error {
+    if let Some(error) = error.as_ref().filter(|error| error.is_error()) {
+        return ctx.throw(error.clone());
+    }
+    let unhandled = || {
+        let detail = match &error {
+            Some(error) => error
+                .get::<Coerced<String>>()
+                .map_or_else(|_| String::new(), |detail| detail.0),
+            None => "undefined".into(),
+        };
+        let exception =
+            Exception::from_message(ctx.clone(), &["Unhandled error. (", &detail, ")"].concat())?;
+        exception.set("code", "ERR_UNHANDLED_ERROR")?;
+        exception.set("context", error.clone())?;
+        Ok(ctx.throw(exception.into_value()))
+    };
+    unhandled().unwrap_or_else(|error| error)
 }
 
 fn find_all_listeners<'js>(
