@@ -3,10 +3,9 @@
 use std::cmp::Ordering;
 
 use jiff::{
-    civil::Date,
     fmt::temporal::DateTimeParser,
     tz::{OffsetConflict, TimeZone, TimeZoneTransition},
-    SignedDuration, Timestamp, ZonedDateTime as Zoned, ZonedDateTimeDifference as ZonedDifference,
+    SignedDuration, Timestamp, ZonedDateTime as Zoned,
 };
 use llrt_utils::result::ResultExt;
 use rquickjs::{
@@ -14,11 +13,11 @@ use rquickjs::{
     Object, Result, Value,
 };
 
+use crate::options::difference::DifferenceOptions;
+use crate::options::round::RoundOptions;
 use crate::utils::span::SpanExt;
 use crate::utils::time_zone::parse_temporal_time_zone;
-use crate::utils::zoned::ZonedExt;
-use crate::utils::zoned_difference::ZonedDifferenceExt;
-use crate::utils::zoned_round::ZonedRoundOption;
+use crate::utils::zoned::{with_calendar_date, ZonedExt};
 use crate::utils::{
     get_disambiguation, get_offset_conflict, get_overflow, parse_temporal_calendar,
 };
@@ -111,20 +110,19 @@ impl ZonedDateTime {
     }
 
     fn round(&self, ctx: Ctx<'_>, options: Value<'_>) -> Result<Self> {
-        let round = ZonedRoundOption::from_value(&ctx, &options)?;
-        let round = round.into_inner();
-        let zoned = self.inner.round(round).or_throw_range(&ctx, "")?;
+        let options = RoundOptions::from_value(&ctx, &options)?;
+        let zoned = options.zoned_round(&ctx, &self.inner)?;
         let ca = self.ca.clone();
         Ok(Self { inner: zoned, ca })
     }
 
-    fn since(&self, ctx: Ctx<'_>, other: &Self, opt: Opt<Value<'_>>) -> Result<Duration> {
-        let span = if let Some(ref opt) = opt.0 {
-            let diff = ZonedDifference::from_value(&ctx, &other.inner, opt)?;
-            self.inner.since(diff).or_throw_range(&ctx, "")?
-        } else {
-            self.inner.clone() - other.inner.clone()
-        };
+    fn since(&self, ctx: Ctx<'_>, other: Value<'_>, options: Opt<Value<'_>>) -> Result<Duration> {
+        let other = Self::from(ctx.clone(), other, Opt(None))?;
+        if self.ca != other.ca {
+            return Err(Exception::throw_range(&ctx, "Calendars do not match"));
+        }
+        let options = DifferenceOptions::from_value(&ctx, options.0.as_ref())?;
+        let span = options.zoned_since(&ctx, &self.ca, &self.inner, &other.inner)?;
         Ok(Duration::new_object(span))
     }
 
@@ -181,13 +179,13 @@ impl ZonedDateTime {
         self.inner.to_string()
     }
 
-    fn until(&self, ctx: Ctx<'_>, other: &Self, opt: Opt<Value<'_>>) -> Result<Duration> {
-        let span = if let Some(ref opt) = opt.0 {
-            let diff = ZonedDifference::from_value(&ctx, &other.inner, opt)?;
-            self.inner.until(diff).or_throw_range(&ctx, "")?
-        } else {
-            other.inner.clone() - self.inner.clone()
-        };
+    fn until(&self, ctx: Ctx<'_>, other: Value<'_>, options: Opt<Value<'_>>) -> Result<Duration> {
+        let other = Self::from(ctx.clone(), other, Opt(None))?;
+        if self.ca != other.ca {
+            return Err(Exception::throw_range(&ctx, "Calendars do not match"));
+        }
+        let options = DifferenceOptions::from_value(&ctx, options.0.as_ref())?;
+        let span = options.zoned_until(&ctx, &self.ca, &self.inner, &other.inner)?;
         Ok(Duration::new_object(span))
     }
 
@@ -532,14 +530,4 @@ fn find_offset_transition<'a>(
         }
     }
     Ok(None)
-}
-
-fn with_calendar_date(ctx: &Ctx<'_>, zoned: &Zoned, date: &Date) -> Result<Zoned> {
-    zoned
-        .with()
-        .year(date.year())
-        .month(date.month())
-        .day(date.day())
-        .build()
-        .or_throw_range(ctx, "")
 }

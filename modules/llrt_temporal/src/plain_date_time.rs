@@ -11,9 +11,10 @@ use rquickjs::{
     Class, Ctx, Exception, JsLifetime, Object, Result, Value,
 };
 
+use crate::options::difference::DifferenceOptions;
+use crate::options::round::RoundOptions;
 use crate::utils::date::fill_from_iter as fill_date_from_iter;
 use crate::utils::date_time::DateTimeExt;
-use crate::utils::date_time_round::DateTimeRoundOption;
 use crate::utils::span::SpanExt;
 use crate::utils::time::fill_from_iter as fill_time_from_iter;
 use crate::utils::time_zone::parse_temporal_time_zone_value;
@@ -89,15 +90,20 @@ impl PlainDateTime {
     }
 
     fn round(&self, ctx: Ctx<'_>, options: Value<'_>) -> Result<Self> {
-        let round = DateTimeRoundOption::from_value(&ctx, &options)?;
-        let round = round.into_inner();
-        let dt = self.inner.round(round).or_throw_range(&ctx, "")?;
+        let options = RoundOptions::from_value(&ctx, &options)?;
+        let dt = options.date_time_round(&ctx, self.inner)?;
         let ca = self.ca.clone();
         Ok(Self { inner: dt, ca })
     }
 
-    fn since(&self, other: Self) -> Duration {
-        Duration::new_object(self.inner - other.inner)
+    fn since(&self, ctx: Ctx<'_>, other: Value<'_>, options: Opt<Value<'_>>) -> Result<Duration> {
+        let other = Self::from(ctx.clone(), other, Opt(None))?;
+        if self.ca != other.ca {
+            return Err(Exception::throw_range(&ctx, "Calendars do not match"));
+        }
+        let options = DifferenceOptions::from_value(&ctx, options.0.as_ref())?;
+        let span = options.date_time_since(&ctx, &self.ca, self.inner, other.inner)?;
+        Ok(Duration::new_object(span))
     }
 
     fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
@@ -153,8 +159,14 @@ impl PlainDateTime {
         Ok(ZonedDateTime::new_object(zoned, ca))
     }
 
-    fn until(&self, other: Self) -> Duration {
-        Duration::new_object(other.inner - self.inner)
+    fn until(&self, ctx: Ctx<'_>, other: Value<'_>, options: Opt<Value<'_>>) -> Result<Duration> {
+        let other = Self::from(ctx.clone(), other, Opt(None))?;
+        if self.ca != other.ca {
+            return Err(Exception::throw_range(&ctx, "Calendars do not match"));
+        }
+        let options = DifferenceOptions::from_value(&ctx, options.0.as_ref())?;
+        let span = options.date_time_until(&ctx, &self.ca, self.inner, other.inner)?;
+        Ok(Duration::new_object(span))
     }
 
     fn value_of(&self, ctx: Ctx<'_>) -> Result<()> {

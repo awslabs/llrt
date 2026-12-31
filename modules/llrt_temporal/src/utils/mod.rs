@@ -2,17 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 pub mod date;
 pub mod date_time;
-pub mod date_time_round;
 pub mod span;
-pub mod span_round;
-pub mod span_total;
 pub mod time;
-pub mod time_round;
 pub mod time_zone;
-pub mod timestamp_round;
 pub mod zoned;
-pub mod zoned_difference;
-pub mod zoned_round;
 
 use std::str::FromStr;
 
@@ -24,16 +17,12 @@ use llrt_utils::result::ResultExt;
 use rquickjs::{prelude::Coerced, Ctx, Exception, FromJs, Result, Value};
 
 use crate::calendar::Calendar;
+use crate::types::Overflow;
 
 const CONVERT_ERROR: &str = "Cannot convert value to object";
+const CONVERT_TO_UNIT_ERROR: &str = "Cannot convert to unit";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Overflow {
-    Constrain,
-    Reject,
-}
-
-fn get_string_option(
+pub(crate) fn get_string_option(
     ctx: &Ctx<'_>,
     options: Option<&Value<'_>>,
     name: &str,
@@ -47,6 +36,22 @@ fn get_string_option(
         return Ok(None);
     }
     Ok(Some(Coerced::<String>::from_js(obj.ctx(), value)?.0))
+}
+
+pub(crate) fn get_integer_option(
+    ctx: &Ctx<'_>,
+    options: Option<&Value<'_>>,
+    name: &str,
+) -> Result<Option<i64>> {
+    let Some(options) = options.filter(|value| !value.is_undefined()) else {
+        return Ok(None);
+    };
+    let obj = options.as_object().or_throw_type(ctx, CONVERT_ERROR)?;
+    let value = obj.get::<_, Value>(name)?;
+    if value.is_undefined() {
+        return Ok(None);
+    }
+    Ok(Some(Coerced::<i64>::from_js(obj.ctx(), value)?.0))
 }
 
 pub(crate) fn get_overflow(ctx: &Ctx<'_>, options: Option<&Value<'_>>) -> Result<Overflow> {
@@ -85,85 +90,75 @@ pub(crate) fn get_offset_conflict(
     }
 }
 
-pub(crate) trait RoundBuilder: Sized {
-    fn new() -> Self;
-    fn smallest(self, unit: Unit) -> Self;
-    fn mode(self, mode: RoundMode) -> Self;
-    fn increment(self, increment: i64) -> Self;
+pub(crate) fn get_unit(ctx: &Ctx<'_>, unit: &str) -> Result<Unit> {
+    parse_duration_unit(unit, true, false, Unit::Day)
+        .ok_or_else(|| Exception::throw_type(ctx, CONVERT_TO_UNIT_ERROR))
 }
 
-pub(crate) struct RoundOption<T> {
-    inner: T,
-}
-
-impl<T: RoundBuilder> RoundOption<T> {
-    pub(crate) fn from_value(ctx: &Ctx<'_>, value: &Value<'_>) -> Result<Self> {
-        if let Some(obj) = value.as_object() {
-            let unit = obj
-                .get::<_, String>("smallestUnit")
-                .or_throw_range(ctx, "")?;
-            let mode = obj.get::<_, String>("roundingMode").ok();
-            let increment = obj.get::<_, i64>("roundingIncrement").ok();
-            let round = Self::from(ctx, &unit, mode.as_ref(), &increment)?;
-            return Ok(Self { inner: round });
-        }
-
-        let unit = value
-            .as_string()
-            .and_then(|s| s.to_string().ok())
-            .or_throw_type(ctx, "Cannot convert value to string")?;
-        let round = Self::from(ctx, &unit, None, &None)?;
-        Ok(Self { inner: round })
-    }
-
-    pub(crate) fn into_inner(self) -> T {
-        self.inner
-    }
-
-    fn from(ctx: &Ctx, unit: &str, mode: Option<&String>, increment: &Option<i64>) -> Result<T> {
-        let unit = get_unit(ctx, unit).or_throw_range(ctx, "")?;
-        let mode = get_round_mode(ctx, mode)?;
-        let increment = increment.unwrap_or(1);
-        Ok(T::new().smallest(unit).mode(mode).increment(increment))
-    }
-}
-
-pub(super) fn get_unit(ctx: &Ctx, unit: &str) -> Result<Unit> {
-    let unit = match unit {
-        "day" => Unit::Day,
-        "hour" => Unit::Hour,
-        "minute" => Unit::Minute,
-        "second" => Unit::Second,
-        "millisecond" => Unit::Millisecond,
-        "microsecond" => Unit::Microsecond,
-        "nanosecond" => Unit::Nanosecond,
-        _ => return Err(Exception::throw_type(ctx, "Cannot convert to unit")),
-    };
-    Ok(unit)
-}
-
-pub(super) fn get_duration_unit(ctx: &Ctx, unit: Option<&String>) -> Result<Option<Unit>> {
+pub(crate) fn get_duration_unit(ctx: &Ctx, unit: Option<&String>) -> Result<Option<Unit>> {
     let Some(unit) = unit else {
         return Ok(None);
     };
-    let unit = match unit.as_str() {
-        "years" => Unit::Year,
-        "months" => Unit::Month,
-        "weeks" => Unit::Week,
-        "days" => Unit::Day,
-        "hours" => Unit::Hour,
-        "minutes" => Unit::Minute,
-        "seconds" => Unit::Second,
-        "milliseconds" => Unit::Millisecond,
-        "microseconds" => Unit::Microsecond,
-        "nanoseconds" => Unit::Nanosecond,
-        _ => return Err(Exception::throw_type(ctx, "Cannot convert to unit")),
-    };
-    Ok(Some(unit))
+    parse_duration_unit(unit, false, true, Unit::Year)
+        .map(Some)
+        .ok_or_else(|| Exception::throw_type(ctx, CONVERT_TO_UNIT_ERROR))
 }
 
-pub(super) fn get_round_mode(ctx: &Ctx, mode: Option<&String>) -> Result<RoundMode> {
-    let mode = match mode.map(String::as_str).unwrap_or("halfExpand") {
+pub(crate) fn get_difference_duration_unit(
+    ctx: &Ctx<'_>,
+    unit: Option<String>,
+    allow_auto: bool,
+) -> Result<Option<Unit>> {
+    let Some(unit) = unit else {
+        return Ok(None);
+    };
+    if allow_auto && unit == "auto" {
+        return Ok(None);
+    }
+    parse_duration_unit(&unit, true, true, Unit::Year)
+        .map(Some)
+        .ok_or_else(|| Exception::throw_range(ctx, CONVERT_TO_UNIT_ERROR))
+}
+
+fn parse_duration_unit(
+    unit: &str,
+    allow_singular: bool,
+    allow_plural: bool,
+    max_unit: Unit,
+) -> Option<Unit> {
+    let unit = match unit {
+        "years" if allow_plural => Unit::Year,
+        "year" if allow_singular => Unit::Year,
+        "months" if allow_plural => Unit::Month,
+        "month" if allow_singular => Unit::Month,
+        "weeks" if allow_plural => Unit::Week,
+        "week" if allow_singular => Unit::Week,
+        "days" if allow_plural => Unit::Day,
+        "day" if allow_singular => Unit::Day,
+        "hours" if allow_plural => Unit::Hour,
+        "hour" if allow_singular => Unit::Hour,
+        "minutes" if allow_plural => Unit::Minute,
+        "minute" if allow_singular => Unit::Minute,
+        "seconds" if allow_plural => Unit::Second,
+        "second" if allow_singular => Unit::Second,
+        "milliseconds" if allow_plural => Unit::Millisecond,
+        "millisecond" if allow_singular => Unit::Millisecond,
+        "microseconds" if allow_plural => Unit::Microsecond,
+        "microsecond" if allow_singular => Unit::Microsecond,
+        "nanoseconds" if allow_plural => Unit::Nanosecond,
+        "nanosecond" if allow_singular => Unit::Nanosecond,
+        _ => return None,
+    };
+    (unit <= max_unit).then_some(unit)
+}
+
+pub(crate) fn get_round_mode(ctx: &Ctx, mode: Option<&String>) -> Result<RoundMode> {
+    let mode = mode.map(String::as_str).unwrap_or("halfExpand");
+    parse_round_mode(mode).ok_or_else(|| Exception::throw_type(ctx, "Cannot convert to RoundMode"))
+}
+
+fn parse_round_mode(mode: &str) -> Option<RoundMode> {
+    let mode = match mode {
         "ceil" => RoundMode::Ceil,
         "floor" => RoundMode::Floor,
         "expand" => RoundMode::Expand,
@@ -173,9 +168,9 @@ pub(super) fn get_round_mode(ctx: &Ctx, mode: Option<&String>) -> Result<RoundMo
         "halfExpand" => RoundMode::HalfExpand,
         "halfTrunc" => RoundMode::HalfTrunc,
         "halfEven" => RoundMode::HalfEven,
-        _ => return Err(Exception::throw_type(ctx, "Cannot convert to RoundMode")),
+        _ => return None,
     };
-    Ok(mode)
+    Some(mode)
 }
 
 pub(crate) fn parse_temporal_calendar(ctx: &Ctx<'_>, calendar: Option<String>) -> Result<Calendar> {

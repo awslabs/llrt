@@ -11,10 +11,10 @@ use rquickjs::{
     Class, Ctx, Exception, JsLifetime, Object, Result, Value,
 };
 
+use crate::options::round::RoundOptions;
 use crate::utils::get_overflow;
 use crate::utils::span::SpanExt;
 use crate::utils::time::{fill_from_iter, TimeExt};
-use crate::utils::time_round::TimeRoundOption;
 
 use super::calendar::Calendar;
 use super::duration::Duration;
@@ -74,9 +74,8 @@ impl PlainTime {
     }
 
     fn round(&self, ctx: Ctx<'_>, options: Value<'_>) -> Result<Self> {
-        let round = TimeRoundOption::from_value(&ctx, &options)?;
-        let round = round.into_inner();
-        let time = self.inner.round(round).or_throw_range(&ctx, "")?;
+        let options = RoundOptions::from_value(&ctx, &options)?;
+        let time = options.time_round(&ctx, self.inner)?;
         Ok(Self { inner: time })
     }
 

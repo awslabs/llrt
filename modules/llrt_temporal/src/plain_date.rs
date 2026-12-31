@@ -15,6 +15,7 @@ use rquickjs::{
     Class, Ctx, Exception, JsLifetime, Object, Result, Value,
 };
 
+use crate::options::difference::DifferenceOptions;
 use crate::utils::date::{fill_from_iter, DateExt};
 use crate::utils::time_zone::parse_temporal_time_zone_value;
 use crate::utils::{get_overflow, parse_temporal_calendar};
@@ -83,10 +84,14 @@ impl PlainDate {
         Ok(self.inner == other.inner && self.ca == other.ca)
     }
 
-    fn since(&self, other: Self) -> Result<Duration> {
-        Ok(Duration::new_object(
-            self.get_ops().date_until(&other.inner, &self.inner),
-        ))
+    fn since(&self, ctx: Ctx<'_>, other: Value<'_>, options: Opt<Value<'_>>) -> Result<Duration> {
+        let other = Self::from(ctx.clone(), other, Opt(None))?;
+        if self.ca != other.ca {
+            return Err(Exception::throw_range(&ctx, "Calendars do not match"));
+        }
+        let options = DifferenceOptions::from_value(&ctx, options.0.as_ref())?;
+        let span = options.date_since(&ctx, &self.ca, &self.inner, &other.inner)?;
+        Ok(Duration::new_object(span))
     }
 
     fn subtract(&self, ctx: Ctx<'_>, duration: Value<'_>, options: Opt<Value<'_>>) -> Result<Self> {
@@ -144,10 +149,14 @@ impl PlainDate {
         Ok(ZonedDateTime::new_object(zoned, ca))
     }
 
-    fn until(&self, other: Self) -> Result<Duration> {
-        Ok(Duration::new_object(
-            self.get_ops().date_until(&self.inner, &other.inner),
-        ))
+    fn until(&self, ctx: Ctx<'_>, other: Value<'_>, options: Opt<Value<'_>>) -> Result<Duration> {
+        let other = Self::from(ctx.clone(), other, Opt(None))?;
+        if self.ca != other.ca {
+            return Err(Exception::throw_range(&ctx, "Calendars do not match"));
+        }
+        let options = DifferenceOptions::from_value(&ctx, options.0.as_ref())?;
+        let span = options.date_until(&ctx, &self.ca, &self.inner, &other.inner)?;
+        Ok(Duration::new_object(span))
     }
 
     fn value_of(&self, ctx: Ctx<'_>) -> Result<()> {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::{cmp::Ordering, str::FromStr};
 
-use jiff::{Span, SpanCompare, SpanRound, SpanTotal};
+use jiff::{Span, SpanCompare};
 use llrt_utils::result::ResultExt;
 use rquickjs::{
     atom::PredefinedAtom,
@@ -11,10 +11,10 @@ use rquickjs::{
     Class, Ctx, Exception, JsLifetime, Object, Result, Value,
 };
 
+use crate::options::round::RoundOptions;
+use crate::options::total::TotalOptions;
 use crate::utils::date::fill_duration_from_iter as fill_date_from_iter;
 use crate::utils::span::SpanExt;
-use crate::utils::span_round::SpanRoundExt;
-use crate::utils::span_total::SpanTotalExt;
 use crate::utils::time::fill_duration_from_iter as fill_time_from_iter;
 
 use super::relative_to::RelativeTo;
@@ -72,11 +72,8 @@ impl Duration {
     }
 
     fn round(&self, ctx: Ctx<'_>, options: Value<'_>) -> Result<Self> {
-        let (mut round, relative) = SpanRound::from_value(&ctx, &options)?;
-        if let Some(relative) = &relative {
-            round = round.relative(relative.as_relative());
-        }
-        let span = self.inner.round(round).or_throw_range(&ctx, "")?;
+        let options = RoundOptions::from_duration_value(&ctx, &options)?;
+        let span = options.duration_round(&ctx, &self.inner)?;
         Ok(Self { inner: span })
     }
 
@@ -100,12 +97,8 @@ impl Duration {
     }
 
     fn total(&self, ctx: Ctx<'_>, options: Value<'_>) -> Result<f64> {
-        let (mut total, relative) = SpanTotal::from_value(&ctx, &options)?;
-        if let Some(relative) = &relative {
-            total = total.relative(relative.as_relative());
-        }
-        let num = self.inner.total(total).or_throw_range(&ctx, "")?;
-        Ok(num)
+        let options = TotalOptions::from_value(&ctx, &options)?;
+        options.duration_total(&ctx, &self.inner)
     }
 
     fn value_of(&self, ctx: Ctx<'_>) -> Result<()> {
