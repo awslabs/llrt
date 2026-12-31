@@ -1014,7 +1014,7 @@ mod tests {
         assert_eq!(result.len(), 32);
     }
 
-    #[cfg(any(feature = "crypto-rust", feature = "crypto-openssl"))]
+    #[cfg(not(any(feature = "crypto-graviola", feature = "crypto-graviola-rust")))]
     #[test]
     fn test_hmac_md5() {
         let mut hmac = provider().hmac(HashAlgorithm::Md5, b"key");
