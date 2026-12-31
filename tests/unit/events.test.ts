@@ -98,6 +98,58 @@ describe("EventEmitter", () => {
     }).toThrow();
   });
 
+  it("should throw an error event without a listener", () => {
+    const emitter = new EventEmitter();
+    const error = new RangeError("not handled");
+    let thrown: any;
+    try {
+      emitter.emit("error", error);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBe(error);
+
+    for (const args of [["text"], []]) {
+      try {
+        thrown = undefined;
+        emitter.emit("error", ...args);
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBeInstanceOf(Error);
+      expect(thrown.code).toEqual("ERR_UNHANDLED_ERROR");
+      expect(thrown.context).toEqual(args[0]);
+    }
+
+    const received: unknown[] = [];
+    emitter.once("error", (e) => received.push(e));
+    expect(emitter.emit("error", error)).toBe(true);
+    expect(received).toEqual([error]);
+    expect(() => emitter.emit("error", error)).toThrow("not handled");
+  });
+
+  it("should convert event names to strings", () => {
+    const emitter = new EventEmitter();
+    const received: unknown[] = [];
+    emitter.on(1 as any, (value) => received.push(value));
+    expect(emitter.emit("1", "a")).toBe(true);
+    expect(emitter.emit(1 as any, "b")).toBe(true);
+    expect(received).toEqual(["a", "b"]);
+    expect(emitter.eventNames()).toEqual(["1"]);
+  });
+
+  it("should remove the listener that was added last", () => {
+    const emitter = new EventEmitter();
+    const order: string[] = [];
+    const a = () => order.push("a");
+    emitter.on("event", a);
+    emitter.on("event", () => order.push("b"));
+    emitter.on("event", a);
+    emitter.off("event", a);
+    emitter.emit("event");
+    expect(order).toEqual(["a", "b"]);
+  });
+
   it("should handle events emitted recursively", (done) => {
     const ee = new EventEmitter();
 
