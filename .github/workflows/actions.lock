@@ -29,7 +29,7 @@ workflows:
         - 'actions/upload-pages-artifact@v5'
     '.github/workflows/plumber.yml':
         - 'actions/checkout@v7'
-        - 'getplumber/plumber@v0.7.39'
+        - 'getplumber/plumber@v0.7.40'
     '.github/workflows/publish.yml':
         - 'actions/checkout@v7'
         - 'actions/setup-node@v7'
@@ -99,9 +99,9 @@ dependencies:
         repo_id: 496012378
         uses:
             - 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
-    'getplumber/plumber@v0.7.39':
-        ref: 'v0.7.39'
-        commit: 'sha1-09facb2dc36d715eaa31dc0a4a97008cde99cf5e'
+    'getplumber/plumber@v0.7.40':
+        ref: 'v0.7.40'
+        commit: 'sha1-f2818a49b87f65b0b8f73c6bd5d255a4ac6f194d'
         owner_id: 255179076
         repo_id: 1137327132
         uses:
