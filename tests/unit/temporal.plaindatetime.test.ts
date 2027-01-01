@@ -122,6 +122,53 @@ describe("Temporal.PlainDateTime", () => {
       expect(pt1.toString()).toBe("12:00:00");
     });
 
+    it("resolves ambiguous and skipped times using disambiguation", () => {
+      const fall = Temporal.PlainDateTime.from("2000-10-29T01:45");
+      const spring = Temporal.PlainDateTime.from("2000-04-02T02:30");
+      const tz = "America/Los_Angeles";
+
+      expect(
+        fall.toZonedDateTime(tz, { disambiguation: "later" }).epochNanoseconds
+      ).toBe(972812700000000000n);
+      expect(
+        spring.toZonedDateTime(tz, { disambiguation: "earlier" })
+          .epochNanoseconds
+      ).toBe(954667800000000000n);
+      expect(() =>
+        fall.toZonedDateTime(tz, { disambiguation: "reject" })
+      ).toThrow(RangeError);
+      expect(() =>
+        spring.toZonedDateTime(tz, { disambiguation: "reject" })
+      ).toThrow(RangeError);
+    });
+
+    it("converts temporal time zone values and validates options", () => {
+      const zone = "2021-08-19T17:30-07:00[America/Vancouver]";
+      const zoned = pdt1.toZonedDateTime(zone);
+      expect(zoned.timeZoneId).toBe("America/Vancouver");
+      expect(pdt1.toZonedDateTime(zoned).timeZoneId).toBe("America/Vancouver");
+      expect(() =>
+        pdt1.toZonedDateTime("UTC", { disambiguation: "invalid" })
+      ).toThrow(RangeError);
+      expect(() => pdt1.toZonedDateTime("UTC", null)).toThrow(TypeError);
+    });
+
+    it("resolves the time zone before reading disambiguation", () => {
+      const accesses = [];
+      const options = {
+        get disambiguation() {
+          accesses.push("disambiguation");
+          return "compatible";
+        },
+      };
+      expect(() => pdt1.toZonedDateTime("Not/AZone", options)).toThrow(
+        RangeError
+      );
+      expect(accesses).toEqual([]);
+      pdt1.toZonedDateTime("UTC", options);
+      expect(accesses).toEqual(["disambiguation"]);
+    });
+
     it("converts time-like values in withPlainTime()", () => {
       expect(pdt1.withPlainTime({ hour: 15 }).hour).toBe(15);
       expect(pdt1.withPlainTime(undefined).hour).toBe(0);

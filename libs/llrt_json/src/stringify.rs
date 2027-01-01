@@ -1,10 +1,10 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-use std::{collections::HashSet, rc::Rc};
+use std::rc::Rc;
 
 use rquickjs::{
-    atom::PredefinedAtom, function::This, qjs, Ctx, Exception, Function, Object, Result, Type,
-    Value,
+    atom::PredefinedAtom, function::This, qjs, Coerced, Ctx, Exception, FromJs, Function, Object,
+    Result, Type, Value,
 };
 
 use crate::escape::escape_json_string;
@@ -22,7 +22,7 @@ struct StringifyContext<'a, 'js> {
     parent: Option<&'a Object<'js>>,
     ancestors: &'a mut Vec<(usize, Rc<str>)>,
     replacer_fn: Option<&'a Function<'js>>,
-    include_keys_replacer: Option<&'a HashSet<String>>,
+    include_keys_replacer: Option<&'a [String]>,
     itoa_buffer: &'a mut itoa::Buffer,
     ryu_buffer: &'a mut ryu::Buffer,
 }
@@ -61,23 +61,22 @@ pub fn json_stringify_replacer_space<'js>(
             tmp_function = function.clone();
             replacer_fn = Some(&tmp_function);
         } else if let Some(array) = replacer.as_array() {
-            let mut filter = HashSet::with_capacity(array.len());
+            let mut keys = Vec::with_capacity(array.len());
             for value in array.clone().into_iter() {
-                let value = value?;
-                if let Some(string) = value.as_string() {
-                    filter.insert(string.to_string()?);
-                } else if let Some(number) = value.as_int() {
-                    filter.insert(itoa_buffer.format(number).to_string());
-                } else if let Some(number) = value.as_float() {
-                    filter.insert(ryu_buffer.format(number).to_string());
+                let value: Value = value?;
+                if value.is_string() || value.is_number() {
+                    let Coerced(key) = Coerced::<String>::from_js(ctx, value)?;
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
                 }
             }
-            include_keys_replacer = Some(filter);
+            include_keys_replacer = Some(keys);
         }
     }
 
     let indentation = indentation.as_deref();
-    let include_keys_replacer = include_keys_replacer.as_ref();
+    let include_keys_replacer = include_keys_replacer.as_deref();
 
     let mut ancestors = Vec::with_capacity(10);
 
@@ -97,19 +96,19 @@ pub fn json_stringify_replacer_space<'js>(
         ryu_buffer: &mut ryu_buffer,
     };
 
-    match write_primitive(&mut context, false)? {
+    let (type_of, new_value) = match write_primitive(&mut context, false)? {
         PrimitiveStatus::Written => {
             return Ok(Some(result));
         },
         PrimitiveStatus::Ignored => {
             return Ok(None);
         },
-        _ => {},
-    }
+        PrimitiveStatus::Iterate(type_of, new_value) => (type_of, new_value),
+    };
 
     context.depth += 1;
     context.indentation = indentation;
-    iterate(&mut context, None)?;
+    iterate(&mut context, type_of, new_value)?;
     Ok(Some(result))
 }
 
@@ -122,50 +121,32 @@ fn write_indentation(result: &mut String, indentation: Option<&str>, depth: usiz
     }
 }
 
+/// Returns the result of `toJSON` if the value is an object or a BigInt that has this method
 #[inline(always)]
-#[cold]
-fn run_to_json<'js>(
-    context: &mut StringifyContext<'_, 'js>,
-    js_object: &Object<'js>,
-) -> Result<()> {
-    let to_json = js_object.get::<_, Function>(PredefinedAtom::ToJSON)?;
-    let val: Value = to_json.call((This(js_object.clone()),))?;
+fn run_to_json<'js>(context: &mut StringifyContext<'_, 'js>) -> Result<Option<Value<'js>>> {
+    let value = context.value;
+    let to_json: Value = if value.is_object() {
+        unsafe { value.ref_object() }.get(PredefinedAtom::ToJSON)?
+    } else if value.is_big_int() {
+        let constructor: Object = context.ctx.globals().get(PredefinedAtom::BigInt)?;
+        let prototype: Object = constructor.get(PredefinedAtom::Prototype)?;
+        prototype.get(PredefinedAtom::ToJSON)?
+    } else {
+        return Ok(None);
+    };
 
-    //only preserve indentation if we're returning nested data
-    let indentation = context.indentation.and_then(|indentation| {
-        matches!(
-            val.type_of(),
-            Type::Object | Type::Array | Type::Exception | Type::Proxy
-        )
-        .then_some(indentation)
-    });
-
-    append_value(
-        &mut StringifyContext {
-            ctx: context.ctx,
-            result: context.result,
-            value: &val,
-            depth: context.depth,
-            indentation,
-            key: None,
-            index: None,
-            parent: Some(js_object),
-            ancestors: context.ancestors,
-            replacer_fn: context.replacer_fn,
-            include_keys_replacer: context.include_keys_replacer,
-            itoa_buffer: context.itoa_buffer,
-            ryu_buffer: context.ryu_buffer,
-        },
-        false,
-    )?;
-    Ok(())
+    let Some(to_json) = to_json.as_function() else {
+        return Ok(None);
+    };
+    let key = get_key_or_index(context.itoa_buffer, context.key, context.index);
+    to_json.call((This(value.clone()), key)).map(Some)
 }
 
 #[derive(PartialEq)]
 enum PrimitiveStatus<'js> {
     Written,
     Ignored,
-    Iterate(Option<Value<'js>>),
+    Iterate(Type, Option<Value<'js>>),
 }
 
 #[inline(always)]
@@ -173,8 +154,8 @@ enum PrimitiveStatus<'js> {
 fn run_replacer<'js>(
     context: &mut StringifyContext<'_, 'js>,
     replacer_fn: &Function<'js>,
-    add_comma: bool,
-) -> Result<PrimitiveStatus<'js>> {
+    new_value: Option<Value<'js>>,
+) -> Result<Value<'js>> {
     let key = context.key;
     let index = context.index;
     let value = context.value;
@@ -185,24 +166,23 @@ fn run_replacer<'js>(
         parent.set("", value.clone())?;
         parent
     };
-    let new_value: Value = replacer_fn.call((
+    replacer_fn.call((
         This(parent),
         get_key_or_index(context.itoa_buffer, key, index),
-        value,
-    ))?;
-
-    write_primitive2(context, add_comma, Some(new_value))
+        new_value.as_ref().unwrap_or(value),
+    ))
 }
 
 fn write_primitive<'js>(
     context: &mut StringifyContext<'_, 'js>,
     add_comma: bool,
 ) -> Result<PrimitiveStatus<'js>> {
+    let mut new_value = run_to_json(context)?;
     if let Some(replacer_fn) = context.replacer_fn {
-        return run_replacer(context, replacer_fn, add_comma);
+        new_value = Some(run_replacer(context, replacer_fn, new_value)?);
     }
 
-    write_primitive2(context, add_comma, None)
+    write_primitive2(context, add_comma, new_value)
 }
 
 fn write_primitive2<'js>(
@@ -244,7 +224,10 @@ fn write_primitive2<'js>(
     }
 
     match type_of {
-        Type::Null | Type::Undefined => context.result.push_str("null"),
+        // Only array items get here without a JSON representation
+        Type::Null | Type::Undefined | Type::Symbol | Type::Function | Type::Constructor => {
+            context.result.push_str("null")
+        },
         Type::Bool => {
             let bool_str = if unsafe { value.as_bool().unwrap_unchecked() } {
                 "true"
@@ -282,7 +265,7 @@ fn write_primitive2<'js>(
             let js_string = unsafe { value.as_string().unwrap_unchecked() }.clone();
             write_string(context.result, js_string.to_cstring()?.as_bytes());
         },
-        _ => return Ok(PrimitiveStatus::Iterate(new_value)),
+        _ => return Ok(PrimitiveStatus::Iterate(type_of, new_value)),
     }
     Ok(PrimitiveStatus::Written)
 }
@@ -367,9 +350,9 @@ fn append_value(context: &mut StringifyContext<'_, '_>, add_comma: bool) -> Resu
     match write_primitive(context, add_comma)? {
         PrimitiveStatus::Written => Ok(true),
         PrimitiveStatus::Ignored => Ok(false),
-        PrimitiveStatus::Iterate(new_value) => {
+        PrimitiveStatus::Iterate(type_of, new_value) => {
             context.depth += 1;
-            iterate(context, new_value)?;
+            iterate(context, type_of, new_value)?;
             Ok(true)
         },
     }
@@ -408,11 +391,13 @@ fn get_key_or_index<'a>(
     key: Option<&'a str>,
     index: Option<usize>,
 ) -> &'a str {
-    key.unwrap_or_else(|| itoa_buffer.format(index.unwrap_or_default()))
+    // The root value has the key ""
+    key.unwrap_or_else(|| index.map_or("", |index| itoa_buffer.format(index)))
 }
 
 fn iterate<'js>(
     context: &mut StringifyContext<'_, 'js>,
+    type_of: Type,
     new_value: Option<Value<'js>>,
 ) -> Result<()> {
     let mut add_comma;
@@ -421,13 +406,9 @@ fn iterate<'js>(
     let depth = context.depth;
     let ctx = context.ctx;
     let indentation = context.indentation;
-    match elem.type_of() {
-        Type::Object | Type::Exception | Type::Proxy => {
+    match type_of {
+        Type::Object | Type::Exception | Type::Proxy | Type::Promise => {
             let js_object = unsafe { elem.as_object().unwrap_unchecked() };
-            if js_object.contains_key(PredefinedAtom::ToJSON)? {
-                return run_to_json(context, js_object);
-            }
-
             //only start detect circular reference at this level
             if depth > CIRCULAR_REF_DETECTION_DEPTH {
                 detect_circular_reference(
@@ -447,9 +428,12 @@ fn iterate<'js>(
 
             // Collect keys: js_object.keys() uses JS_GetOwnPropertyNames which can fail for
             // Proxy objects. Fall back to Object.keys() in that case.
-            let keys: Vec<String> = {
+            let own_keys: Vec<String>;
+            let keys = if let Some(include_keys_replacer) = context.include_keys_replacer {
+                include_keys_replacer
+            } else {
                 let collected: Vec<String> = js_object.keys::<String>().flatten().collect();
-                if collected.is_empty() {
+                own_keys = if collected.is_empty() {
                     // Clear any pending exception and try Object.keys() for Proxy support
                     ctx.catch();
                     ctx.globals()
@@ -460,17 +444,12 @@ fn iterate<'js>(
                         .unwrap_or_default()
                 } else {
                     collected
-                }
+                };
+                &own_keys
             };
 
             for key in keys {
-                if let Some(include_keys_replacer) = context.include_keys_replacer {
-                    if !include_keys_replacer.contains(&key) {
-                        continue;
-                    }
-                }
-
-                let val = js_object.get(&key)?;
+                let val = js_object.get(key)?;
 
                 add_comma = append_value(
                     &mut StringifyContext {
@@ -478,7 +457,7 @@ fn iterate<'js>(
                         result: context.result,
                         value: &val,
                         depth,
-                        key: Some(&key),
+                        key: Some(key),
                         indentation,
                         index: None,
                         parent: Some(js_object),

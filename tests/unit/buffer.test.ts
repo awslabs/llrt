@@ -1753,3 +1753,122 @@ describe("File class", () => {
     expect(file).toBeInstanceOf(Blob);
   });
 });
+
+describe("indexOf", () => {
+  it("should find a string needle", () => {
+    const buffer = Buffer.from("abcabc");
+    expect(buffer.indexOf("b")).toEqual(1);
+    expect(buffer.indexOf("bc")).toEqual(1);
+    expect(buffer.indexOf("b", 2)).toEqual(4);
+    expect(buffer.indexOf("z")).toEqual(-1);
+  });
+
+  it("should find a buffer needle", () => {
+    const buffer = Buffer.from("abcabc");
+    expect(buffer.indexOf(Buffer.from("ca"))).toEqual(2);
+    expect(buffer.indexOf(Buffer.from("zz"))).toEqual(-1);
+  });
+
+  it("should find a number needle", () => {
+    expect(Buffer.from([1, 2, 3]).indexOf(2)).toEqual(1);
+    expect(Buffer.from([1, 2, 3]).indexOf(4)).toEqual(-1);
+  });
+
+  it("should honour a negative byte offset", () => {
+    expect(Buffer.from("abcabc").indexOf("b", -2)).toEqual(4);
+  });
+
+  it("should return 0 for an empty needle", () => {
+    expect(Buffer.from("abcabc").indexOf("")).toEqual(0);
+    expect(Buffer.from("abcabc").indexOf("", 3)).toEqual(3);
+  });
+
+  it("should read a string offset as the encoding", () => {
+    expect(Buffer.from("6262", "hex").indexOf("62", "hex")).toEqual(0);
+    expect(Buffer.from("6262", "hex").indexOf("63", "hex")).toEqual(-1);
+  });
+
+  it("should treat an explicit undefined offset as no offset", () => {
+    expect(Buffer.from("abcabc").indexOf("b", undefined)).toEqual(1);
+  });
+
+  it("should treat a NaN offset as the start", () => {
+    expect(Buffer.from("abcb").indexOf("b", NaN)).toEqual(1);
+  });
+
+  it("should accept an explicit undefined encoding", () => {
+    expect(Buffer.from("abcb").indexOf("b", 0, undefined)).toEqual(1);
+  });
+
+  it("should refuse a plain array needle", () => {
+    expect(() =>
+      Buffer.from("abcabc").indexOf([98] as unknown as number)
+    ).toThrow(TypeError);
+  });
+});
+
+describe("lastIndexOf", () => {
+  it("should find the last occurrence", () => {
+    const buffer = Buffer.from("abcabc");
+    expect(buffer.lastIndexOf("b")).toEqual(4);
+    expect(buffer.lastIndexOf("b", 3)).toEqual(1);
+    expect(buffer.lastIndexOf(Buffer.from("ab"))).toEqual(3);
+    expect(buffer.lastIndexOf("z")).toEqual(-1);
+  });
+
+  it("should return -1 when a negative offset falls before the start", () => {
+    expect(Buffer.from("abab").lastIndexOf("a", -100)).toEqual(-1);
+    expect(Buffer.from("abab").lastIndexOf("a", -1)).toEqual(2);
+  });
+
+  it("should treat an explicit undefined offset as no offset", () => {
+    expect(Buffer.from("abab").lastIndexOf("a", undefined)).toEqual(2);
+  });
+
+  it("should search the whole buffer for a NaN offset", () => {
+    expect(Buffer.from("abcb").lastIndexOf("b", NaN)).toEqual(3);
+  });
+
+  it("should accept an explicit undefined encoding", () => {
+    expect(Buffer.from("abcb").lastIndexOf("b", 3, undefined)).toEqual(3);
+    expect(Buffer.from("abcb").lastIndexOf("b", 0, undefined)).toEqual(-1);
+  });
+
+  it("should clamp an offset past the end", () => {
+    expect(Buffer.from("abab").lastIndexOf("a", 100)).toEqual(2);
+  });
+
+  it("should refuse a plain array needle", () => {
+    expect(() =>
+      Buffer.from("abab").lastIndexOf([97] as unknown as number)
+    ).toThrow(TypeError);
+  });
+});
+
+describe("includes", () => {
+  it("should report whether the needle is present", () => {
+    const buffer = Buffer.from("abcabc");
+    expect(buffer.includes("bc")).toEqual(true);
+    expect(buffer.includes(Buffer.from("bc"))).toEqual(true);
+    expect(buffer.includes("zz")).toEqual(false);
+    expect(buffer.includes(Buffer.from("zz"))).toEqual(false);
+  });
+
+  it("should search from the given byte offset", () => {
+    expect(Buffer.from("abcabc").includes("b", 2)).toEqual(true);
+    expect(Buffer.from("abcabc").includes("b", 5)).toEqual(false);
+  });
+
+  it("should accept an explicit undefined encoding", () => {
+    expect(Buffer.from("abcb").includes("b", 0, undefined)).toEqual(true);
+  });
+
+  it("should refuse a missing or array needle", () => {
+    expect(() =>
+      Buffer.from("abcabc").includes(undefined as unknown as string)
+    ).toThrow(TypeError);
+    expect(() =>
+      Buffer.from("abcabc").includes([98] as unknown as number)
+    ).toThrow(TypeError);
+  });
+});

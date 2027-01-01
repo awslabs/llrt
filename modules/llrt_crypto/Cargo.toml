@@ -58,7 +58,7 @@ _rustcrypto = [
 ]
 
 crypto-rust = ["_rustcrypto", "_modern-webcrypto"]
-crypto-ring = ["ring", "md-5", "_modern-webcrypto"]
+crypto-ring = ["ring", "hmac", "md-5", "_modern-webcrypto"]
 crypto-ring-rust = ["ring", "_rustcrypto", "_modern-webcrypto"]
 crypto-graviola = ["graviola", "_modern-webcrypto"]
 crypto-graviola-rust = ["graviola", "_rustcrypto", "_modern-webcrypto"]

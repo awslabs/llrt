@@ -1,10 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, rc::Rc};
 
 use llrt_utils::{
     bytes::get_lossy_string,
@@ -18,7 +14,123 @@ use rquickjs::{
 };
 use url::Url;
 
-use super::convert_trailing_space;
+use super::{convert_trailing_space, is_special_scheme};
+
+/// Shared backing state between a [`URL`](super::url_class::URL) and its
+/// associated [`URLSearchParams`].
+///
+/// Decoded query pairs are parsed lazily on first `URLSearchParams` access
+/// and flushed back to the underlying `Url` only when `URL` reads or mutates
+/// the serialized URL, avoiding O(N^2) re-parsing and re-serialization across
+/// repeated `searchParams` operations.
+pub(crate) struct SharedUrl {
+    url: Url,
+    pairs: Option<Vec<(String, String)>>,
+    dirty: bool,
+}
+
+impl SharedUrl {
+    pub(crate) fn new(url: Url) -> Self {
+        Self {
+            url,
+            pairs: None,
+            dirty: false,
+        }
+    }
+
+    pub(crate) fn sync_if_dirty(&mut self) {
+        if self.dirty {
+            if let Some(pairs) = &self.pairs {
+                if pairs.is_empty() {
+                    self.url.set_query(None);
+                } else {
+                    let query = serialize_pairs(&mut pairs.iter().map(borrowed));
+                    self.url.set_query(Some(&query));
+                }
+            }
+            self.dirty = false;
+        }
+    }
+
+    pub(crate) fn raw_url(&self) -> &Url {
+        &self.url
+    }
+
+    pub(crate) fn raw_url_mut(&mut self) -> &mut Url {
+        &mut self.url
+    }
+
+    pub(crate) fn url_mut(&mut self) -> &mut Url {
+        self.sync_if_dirty();
+        &mut self.url
+    }
+
+    pub(crate) fn invalidate_pairs(&mut self) {
+        self.pairs = None;
+        self.dirty = false;
+    }
+
+    fn pairs_mut(&mut self) -> &mut Vec<(String, String)> {
+        let url = &self.url;
+        self.pairs
+            .get_or_insert_with(|| url.query_pairs().into_owned().collect())
+    }
+}
+
+/// State of a `URLSearchParams` that is not attached to a `URL`. A query
+/// string is kept as it is until something needs the pairs as a list.
+#[derive(Clone)]
+struct OwnedParams {
+    query: String,
+    pairs: Option<Vec<(String, String)>>,
+}
+
+impl OwnedParams {
+    fn pairs_mut(&mut self) -> &mut Vec<(String, String)> {
+        let query = &self.query;
+        self.pairs.get_or_insert_with(|| {
+            url::form_urlencoded::parse(query.as_bytes())
+                .into_owned()
+                .collect()
+        })
+    }
+}
+
+#[derive(Clone)]
+enum ParamsBacking {
+    Standalone(RefCell<OwnedParams>),
+    Url(Rc<RefCell<SharedUrl>>),
+}
+
+/// Iterator over the pairs, borrowed from the list or decoded on the fly.
+type PairsIter<'a> = dyn Iterator<Item = (Cow<'a, str>, Cow<'a, str>)> + 'a;
+
+fn borrowed<'a>((k, v): &'a (String, String)) -> (Cow<'a, str>, Cow<'a, str>) {
+    (Cow::Borrowed(k), Cow::Borrowed(v))
+}
+
+fn normalize_query(mut query: String) -> String {
+    // A single leading '?' is skipped per the URLSearchParams spec; the
+    // rest is parsed as application/x-www-form-urlencoded, so characters
+    // like '#', tabs and newlines stay literal.
+    if query.starts_with('?') {
+        query.remove(0);
+    }
+    query
+}
+
+fn serialize_pairs(pairs: &mut PairsIter<'_>) -> String {
+    let mut acc = String::new();
+    for (key, value) in pairs {
+        if !acc.is_empty() {
+            acc.push('&');
+        }
+        url::form_urlencoded::byte_serialize(key.as_bytes()).for_each(|b| acc.push_str(b));
+        acc.push('=');
+        url::form_urlencoded::byte_serialize(value.as_bytes()).for_each(|b| acc.push_str(b));
+    }
+    acc
+}
 
 /// Represents `URLSearchParams` in the JavaScript context
 ///
@@ -34,24 +146,10 @@ use super::convert_trailing_space;
 #[derive(Clone, Trace, rquickjs::JsLifetime)]
 #[rquickjs::class]
 pub struct URLSearchParams {
-    // URL and URLSearchParams work together to manipulate URLs, so using a
-    // reference counter (Rc) allows them to have shared ownership of the
-    // undering Url, and a RefCell allows interior mutability.
     #[qjs(skip_trace)]
-    pub url: Rc<RefCell<Url>>,
+    backing: ParamsBacking,
 }
 
-// URLSearchParams is designed to operate directly on the underlying Url to
-// avoid maintaining derived state that can get out of sync. When it's used
-// independently, it still needs a valid URL (http://example.com), but this
-// doesn't have any effect on using URLSearchParams with URL as the params are
-// stringified when added to a URL.
-//
-// ```js
-// const params = new URLSearchParams("foo=bar");
-// const url = new URL("http://github.com");
-// url.search = params; // This works as expected
-// ```
 #[rquickjs::methods(rename_all = "camelCase")]
 impl<'js> URLSearchParams {
     #[qjs(constructor)]
@@ -66,10 +164,9 @@ impl<'js> URLSearchParams {
                 return Self::from_object(&ctx, unsafe { init.into_object().unwrap_unchecked() });
             }
         }
-        let url: Url = unsafe { "http://example.com".parse().unwrap_unchecked() };
 
         Ok(URLSearchParams {
-            url: Rc::new(RefCell::new(url)),
+            backing: Self::from_pairs(Vec::new()),
         })
     }
 
@@ -79,7 +176,7 @@ impl<'js> URLSearchParams {
 
     #[qjs(get)]
     pub fn size(&self) -> usize {
-        self.url.borrow().query_pairs().count()
+        self.scan(|pairs| pairs.count())
     }
 
     #[qjs(prop, rename = PredefinedAtom::SymbolToStringTag, configurable)]
@@ -92,45 +189,24 @@ impl<'js> URLSearchParams {
     //
 
     pub fn append(&mut self, key: Coerced<String>, value: Coerced<String>) {
-        convert_trailing_space(&mut self.url.borrow_mut());
-
-        self.url
-            .borrow_mut()
-            .query_pairs_mut()
-            .append_pair(key.as_str(), value.as_str());
-        self.sync_query();
+        self.with_pairs_mut(true, |pairs| {
+            pairs.push((key.0, value.0));
+        });
     }
 
     pub fn delete(&mut self, key: Coerced<String>, value: Opt<Value<'js>>) {
-        convert_trailing_space(&mut self.url.borrow_mut());
-
         let key = key.0;
-
         let value = get_coerced_defined_string(&value.0);
 
-        let new_pairs: Vec<_> = self
-            .url
-            .borrow()
-            .query_pairs()
-            .filter(|(k, v)| {
+        self.with_pairs_mut(true, |pairs| {
+            pairs.retain(|(k, v)| {
                 if let Some(value) = value.as_ref() {
-                    return !(*k == key && *v == *value);
+                    !(*k == key && *v == *value)
+                } else {
+                    *k != key
                 }
-                *k != key
-            })
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-
-        if !new_pairs.is_empty() {
-            self.url
-                .borrow_mut()
-                .query_pairs_mut()
-                .clear()
-                .extend_pairs(new_pairs);
-        } else {
-            self.url.borrow_mut().set_query(None);
-        }
-        self.sync_query();
+            });
+        });
     }
 
     pub fn entries(
@@ -147,14 +223,7 @@ impl<'js> URLSearchParams {
         // Re-read each index so the callback's mutations are observed.
         let mut index = 0;
         loop {
-            let pair = this
-                .0
-                .borrow()
-                .url
-                .borrow()
-                .query_pairs()
-                .nth(index)
-                .map(|(k, v)| (k.to_string(), v.to_string()));
+            let pair = this.0.borrow().get_pair_at(index);
             let Some((k, v)) = pair else {
                 break;
             };
@@ -165,34 +234,36 @@ impl<'js> URLSearchParams {
     }
 
     pub fn get(&mut self, ctx: Ctx<'js>, key: String) -> Result<Value<'js>> {
-        match self
-            .url
-            .borrow()
-            .query_pairs()
-            .find(|(k, _)| *k == key)
-            .map(|(_, v)| v)
-        {
+        let found = self.scan(|mut pairs| {
+            (&mut pairs)
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.into_owned())
+        });
+        match found {
             Some(value) => value.into_js(&ctx),
             None => Null.into_js(&ctx),
         }
     }
 
     pub fn get_all(&mut self, key: String) -> Vec<String> {
-        self.url
-            .borrow()
-            .query_pairs()
-            .filter_map(|(k, v)| if k == key { Some(v.to_string()) } else { None })
-            .collect()
+        self.scan(|mut pairs| {
+            (&mut pairs)
+                .filter_map(|(k, v)| (k == key).then(|| v.into_owned()))
+                .collect()
+        })
     }
 
     pub fn has(&self, key: Coerced<String>, value: Opt<Value<'js>>) -> bool {
         let value = get_coerced_defined_string(&value.0);
         let key = key.0;
-        self.url.borrow().query_pairs().any(|(k, v)| {
-            if let Some(value) = value.as_ref() {
-                return *k == key && *v == *value;
-            }
-            *k == key
+        self.scan(|mut pairs| {
+            (&mut pairs).any(|(k, v)| {
+                if let Some(value) = value.as_ref() {
+                    *k == key && *v == *value
+                } else {
+                    *k == key
+                }
+            })
         })
     }
 
@@ -204,84 +275,41 @@ impl<'js> URLSearchParams {
     }
 
     pub fn set(&mut self, key: Coerced<String>, value: Coerced<String>) {
-        convert_trailing_space(&mut self.url.borrow_mut());
-
         let key = key.0;
         let value = value.0;
 
-        // Use a HashSet just to filter duplicates
-        let mut uniques = HashSet::new();
-        let mut new_query_pairs: Vec<(String, String)> = Vec::new();
-
-        for (k, v) in self.url.borrow().query_pairs() {
-            // Update the value for an existing key
-            let value = if k == key {
-                value.clone()
-            } else {
-                v.to_string()
-            };
-
-            let query_pair = (k.to_string(), value);
-            if uniques.insert(query_pair.clone()) {
-                new_query_pairs.push(query_pair);
+        self.with_pairs_mut(true, |pairs| {
+            let mut found = false;
+            pairs.retain_mut(|(k, v)| {
+                if *k != key {
+                    return true;
+                }
+                if found {
+                    return false;
+                }
+                v.clone_from(&value);
+                found = true;
+                true
+            });
+            if !found {
+                pairs.push((key, value));
             }
-        }
-
-        // Append a new key/value pair
-        let query_pair = (key, value);
-        if uniques.insert(query_pair.clone()) {
-            new_query_pairs.push(query_pair);
-        }
-
-        self.url
-            .borrow_mut()
-            .query_pairs_mut()
-            .clear()
-            .extend_pairs(new_query_pairs);
-        self.sync_query();
+        });
     }
 
     pub fn sort(&mut self) {
-        let mut new_pairs: Vec<(String, String)> =
-            self.url.borrow().query_pairs().into_owned().collect();
-        new_pairs.sort_by(|(a, _), (b, _)| {
-            // Spec requires sorting by UTF-16 code units
-            let a_utf16 = a.encode_utf16();
-            let b_utf16 = b.encode_utf16();
-            a_utf16.cmp(b_utf16)
+        self.with_pairs_mut(false, |pairs| {
+            pairs.sort_by(|(a, _), (b, _)| {
+                // Spec requires sorting by UTF-16 code units
+                let a_utf16 = a.encode_utf16();
+                let b_utf16 = b.encode_utf16();
+                a_utf16.cmp(b_utf16)
+            });
         });
-
-        if new_pairs.is_empty() {
-            self.url.borrow_mut().set_query(None);
-        } else {
-            self.url
-                .borrow_mut()
-                .query_pairs_mut()
-                .clear()
-                .extend_pairs(new_pairs);
-        }
-        self.sync_query();
     }
 
     pub fn to_string(&self) -> String {
-        // The Url create doesn't properly encode query params for all edge
-        // cases, so we need to construct the query string by percent-encoding
-        // each key/value
-        // TODO: This should probably be fixed in the Url crate
-        let url = self.url.borrow();
-        url.query_pairs().fold(
-            String::with_capacity(url.query().map_or(0, |q| q.len())),
-            |mut acc, (key, value)| {
-                if !acc.is_empty() {
-                    acc.push('&');
-                }
-                url::form_urlencoded::byte_serialize(key.as_bytes()).for_each(|b| acc.push_str(b));
-                acc.push('=');
-                url::form_urlencoded::byte_serialize(value.as_bytes())
-                    .for_each(|b| acc.push_str(b));
-                acc
-            },
-        )
+        self.scan(serialize_pairs)
     }
 
     pub fn values(
@@ -301,53 +329,86 @@ impl<'js> URLSearchParams {
 }
 
 impl<'js> URLSearchParams {
+    /// Visits the pairs without building the list if it does not exist yet.
+    fn scan<R>(&self, f: impl FnOnce(&mut PairsIter<'_>) -> R) -> R {
+        match &self.backing {
+            ParamsBacking::Standalone(owned) => {
+                let owned = owned.borrow();
+                match &owned.pairs {
+                    Some(pairs) => f(&mut pairs.iter().map(borrowed)),
+                    None => f(&mut url::form_urlencoded::parse(owned.query.as_bytes())),
+                }
+            },
+            ParamsBacking::Url(shared) => {
+                let shared = shared.borrow();
+                match &shared.pairs {
+                    Some(pairs) => f(&mut pairs.iter().map(borrowed)),
+                    None => f(&mut shared.url.query_pairs()),
+                }
+            },
+        }
+    }
+
+    fn with_pairs_mut<R>(
+        &mut self,
+        check_trailing_space: bool,
+        f: impl FnOnce(&mut Vec<(String, String)>) -> R,
+    ) -> R {
+        match &mut self.backing {
+            ParamsBacking::Standalone(owned) => f(owned.get_mut().pairs_mut()),
+            ParamsBacking::Url(shared) => {
+                let mut shared = shared.borrow_mut();
+                if check_trailing_space && !is_special_scheme(shared.url.scheme()) {
+                    shared.sync_if_dirty();
+                    convert_trailing_space(&mut shared.url);
+                }
+                let result = f(shared.pairs_mut());
+                shared.dirty = true;
+                result
+            },
+        }
+    }
+
+    fn get_pair_at(&self, index: usize) -> Option<(String, String)> {
+        // Indexed access is what iteration uses, so build the list here to
+        // avoid decoding the query again at every step.
+        match &self.backing {
+            ParamsBacking::Standalone(owned) => owned.borrow_mut().pairs_mut().get(index).cloned(),
+            ParamsBacking::Url(shared) => shared.borrow_mut().pairs_mut().get(index).cloned(),
+        }
+    }
+
     fn read_entry(&self, index: usize, ctx: &Ctx<'js>) -> Result<Option<(Value<'js>, Value<'js>)>> {
-        let pair = self
-            .url
-            .borrow()
-            .query_pairs()
-            .nth(index)
-            .map(|(k, v)| (k.to_string(), v.to_string()));
-        match pair {
+        match self.get_pair_at(index) {
             Some((k, v)) => Ok(Some((k.into_js(ctx)?, v.into_js(ctx)?))),
             None => Ok(None),
         }
     }
 
-    /// Re-serialize the query string with proper percent-encoding.
-    /// The url crate doesn't encode commas, so we rebuild the query
-    /// using form_urlencoded::byte_serialize after each mutation.
-    fn sync_query(&self) {
-        let query = self.to_string();
-        let mut url = self.url.borrow_mut();
-        if query.is_empty() {
-            url.set_query(None);
-        } else {
-            url.set_query(Some(&query));
-        }
-    }
-
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(query: String) -> Self {
-        // A single leading '?' is skipped per the URLSearchParams spec; the
-        // rest is parsed as application/x-www-form-urlencoded, so characters
-        // like '#' must stay literal rather than act as URL delimiters.
-        let query = query.strip_prefix('?').unwrap_or(&query);
-        let mut url = unsafe { "http://example.com".parse::<Url>().unwrap_unchecked() };
-        url.set_query(if query.is_empty() { None } else { Some(query) });
         Self {
-            url: Rc::new(RefCell::new(url)),
+            backing: ParamsBacking::Standalone(RefCell::new(OwnedParams {
+                query: normalize_query(query),
+                pairs: None,
+            })),
         }
     }
 
-    pub fn from_url(url: &Rc<RefCell<Url>>) -> Self {
+    fn from_pairs(pairs: Vec<(String, String)>) -> ParamsBacking {
+        ParamsBacking::Standalone(RefCell::new(OwnedParams {
+            query: String::new(),
+            pairs: Some(pairs),
+        }))
+    }
+
+    pub(crate) fn from_shared_url(url: &Rc<RefCell<SharedUrl>>) -> Self {
         Self {
-            url: Rc::clone(url),
+            backing: ParamsBacking::Url(Rc::clone(url)),
         }
     }
 
     pub fn from_array(ctx: &Ctx<'js>, array: Array<'js>) -> Result<Self> {
-        let mut url: Url = "http://example.com".parse().unwrap();
         let query_pairs: Vec<(String, String)> = array
             .into_iter()
             .map(|value| {
@@ -375,14 +436,10 @@ impl<'js> URLSearchParams {
                     "Invalid tuple: Each query pair must be an iterable [name, value] tuple",
                 ))
             })
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .collect();
-
-        url.query_pairs_mut().extend_pairs(query_pairs);
+            .collect::<Result<Vec<_>>>()?;
 
         Ok(Self {
-            url: Rc::new(RefCell::new(url)),
+            backing: Self::from_pairs(query_pairs),
         })
     }
 
@@ -395,7 +452,6 @@ impl<'js> URLSearchParams {
             return Self::from_array(ctx, query_pairs);
         }
 
-        let mut url: Url = "http://example.com".parse().unwrap();
         let raw_pairs: Vec<(String, String)> = object
             .keys::<Value<'js>>()
             .map(|key| {
@@ -435,10 +491,8 @@ impl<'js> URLSearchParams {
             })
             .collect();
 
-        url.query_pairs_mut().extend_pairs(query_pairs);
-
         Ok(Self {
-            url: Rc::new(RefCell::new(url)),
+            backing: Self::from_pairs(query_pairs),
         })
     }
 }
@@ -1044,6 +1098,98 @@ mod tests {
                 .catch(&ctx)
                 .unwrap();
             assert_eq!(result, "a=3&b=2&a=1");
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_set_preserves_unrelated_duplicates() {
+        test_sync_with(|ctx| {
+            setup(&ctx);
+            let result = ctx
+                .eval::<String, _>(
+                    r#"
+                const params = new URLSearchParams('a=1&a=1&b=2&b=3');
+                params.set('b', '9');
+                params.toString()
+            "#,
+                )
+                .catch(&ctx)
+                .unwrap();
+            assert_eq!(result, "a=1&a=1&b=9");
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_url_lazy_sync_roundtrip() {
+        test_sync_with(|ctx| {
+            setup(&ctx);
+            Class::<crate::url_class::URL>::define(&ctx.globals()).unwrap();
+            let result = ctx
+                .eval::<String, _>(
+                    r#"
+                const u = new URL('https://example.com/path?a=1&b=2,3');
+                const initial = u.search;
+                u.searchParams.append('c', '4,5');
+                u.searchParams.set('a', '10');
+                const afterMut = u.search;
+                u.search = '?x=1&y=2';
+                const afterSearch = u.searchParams.get('x') + ',' + u.searchParams.size;
+                u.href = 'https://example.com/other?z=99';
+                const afterHref = u.searchParams.get('z') + ',' + u.searchParams.size;
+                [initial, afterMut, afterSearch, afterHref].join('|')
+            "#,
+                )
+                .catch(&ctx)
+                .unwrap();
+            assert_eq!(result, "?a=1&b=2,3|?a=10&b=2%2C3&c=4%2C5|1,2|99,1");
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_url_for_each_mutates_url_search() {
+        test_sync_with(|ctx| {
+            setup(&ctx);
+            Class::<crate::url_class::URL>::define(&ctx.globals()).unwrap();
+            let result = ctx
+                .eval::<String, _>(
+                    r#"
+                const u = new URL('https://example.com/?a=1&b=2&c=3');
+                const seen = [];
+                u.searchParams.forEach((v, k) => {
+                    seen.push(k + '=' + v);
+                    if (k === 'a') u.search = '?a=1&d=4';
+                });
+                seen.join(',')
+            "#,
+                )
+                .catch(&ctx)
+                .unwrap();
+            assert_eq!(result, "a=1,d=4");
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_new_string_keeps_tabs_and_newlines() {
+        test_sync_with(|ctx| {
+            setup(&ctx);
+            let result = ctx
+                .eval::<String, _>(
+                    r#"
+                const params = new URLSearchParams('?a=1\t&b=\n2\r');
+                [params.get('b'), params.toString()].join('|')
+            "#,
+                )
+                .catch(&ctx)
+                .unwrap();
+            assert_eq!(result, "\n2\r|a=1%09&b=%0A2%0D");
             Ok(())
         })
         .await

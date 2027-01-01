@@ -93,14 +93,21 @@ fn get_random_bytes(ctx: Ctx, length: usize) -> Result<Value> {
     Buffer(random_bytes).into_js(&ctx)
 }
 
-fn get_random_int(first: i64, second: Opt<i64>) -> Result<i64> {
-    let mut rng = rand::rng();
-    let random_number = match second.0 {
-        Some(max) => rng.random_range(first..max),
-        None => rng.random_range(0..first),
+fn get_random_int(ctx: Ctx, first: i64, second: Opt<i64>) -> Result<i64> {
+    let (min, max) = match second.0 {
+        Some(max) => (first, max),
+        None => (0, first),
     };
+    if max <= min {
+        return Err(Exception::throw_range(
+            &ctx,
+            &format!(
+                "The value of \"max\" is out of range. It must be greater than the value of \"min\" ({min}). Received {max}"
+            ),
+        ));
+    }
 
-    Ok(random_number)
+    Ok(rand::rng().random_range(min..max))
 }
 
 fn random_fill<'js>(ctx: Ctx<'js>, obj: Object<'js>, args: Rest<Value<'js>>) -> Result<()> {
@@ -157,7 +164,7 @@ fn random_fill_sync<'js>(
             ));
         }
         if let Some(size) = size.0 {
-            if offset + size > source_length {
+            if offset.saturating_add(size) > source_length {
                 return Err(Exception::throw_range(
                     &ctx,
                     "The value of \"size + offset\" is out of range",

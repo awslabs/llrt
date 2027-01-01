@@ -1,6 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+use ::hmac::{Hmac as HmacImpl, KeyInit, Mac};
+
 use crate::hash::HashAlgorithm;
 use crate::provider::{AesMode, CryptoError, CryptoProvider, HmacProvider, SimpleDigest};
 use crate::subtle::EllipticCurve;
@@ -18,6 +20,7 @@ pub enum RingDigestType {
 }
 
 pub enum RingHmacType {
+    Md5(RingHmacMd5),
     Sha1(RingHmacSha1),
     Sha256(RingHmacSha256),
     Sha384(RingHmacSha384),
@@ -49,6 +52,7 @@ impl SimpleDigest for RingDigestType {
 impl HmacProvider for RingHmacType {
     fn update(&mut self, data: &[u8]) {
         match self {
+            RingHmacType::Md5(h) => h.update(data),
             RingHmacType::Sha1(h) => h.update(data),
             RingHmacType::Sha256(h) => h.update(data),
             RingHmacType::Sha384(h) => h.update(data),
@@ -58,6 +62,7 @@ impl HmacProvider for RingHmacType {
 
     fn finalize(self) -> Vec<u8> {
         match self {
+            RingHmacType::Md5(h) => h.finalize(),
             RingHmacType::Sha1(h) => h.finalize(),
             RingHmacType::Sha256(h) => h.finalize(),
             RingHmacType::Sha384(h) => h.finalize(),
@@ -101,6 +106,18 @@ impl SimpleDigest for RingMd5 {
 
     fn finalize(self) -> Vec<u8> {
         self.0.finalize().to_vec()
+    }
+}
+
+// HMAC-MD5 wrapper, ring has no MD5
+pub struct RingHmacMd5(HmacImpl<Md5Hasher>);
+
+impl HmacProvider for RingHmacMd5 {
+    fn update(&mut self, data: &[u8]) {
+        Mac::update(&mut self.0, data);
+    }
+    fn finalize(self) -> Vec<u8> {
+        self.0.finalize().into_bytes().to_vec()
     }
 }
 
@@ -161,9 +178,9 @@ impl CryptoProvider for RingProvider {
 
     fn hmac(&self, algorithm: HashAlgorithm, key: &[u8]) -> Self::Hmac {
         match algorithm {
-            HashAlgorithm::Md5 => {
-                panic!("HMAC-MD5 not supported by Ring provider");
-            },
+            HashAlgorithm::Md5 => RingHmacType::Md5(RingHmacMd5(
+                HmacImpl::<Md5Hasher>::new_from_slice(key).unwrap(),
+            )),
             HashAlgorithm::Sha1 => RingHmacType::Sha1(RingHmacSha1(hmac::Context::with_key(
                 &hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key),
             ))),

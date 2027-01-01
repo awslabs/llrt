@@ -11,6 +11,7 @@ use llrt_utils::{
     result::ResultExt,
     string::{get_coerced_string, get_string},
 };
+use memchr::memmem;
 use rquickjs::{
     atom::PredefinedAtom,
     convert::Coerced,
@@ -1031,6 +1032,150 @@ fn shifted_bytes(mut val: u64, bits: u8, endian: Endian) -> Vec<u8> {
     bytes
 }
 
+fn get_search_needle<'js>(
+    ctx: &Ctx<'js>,
+    needle: &Value<'js>,
+    encoding: Option<&str>,
+) -> Result<Vec<u8>> {
+    if let Some(number) = needle.as_number() {
+        return Ok(vec![(number as i64 & 0xFF) as u8]);
+    }
+
+    if let Some(string) = needle.as_string() {
+        let encoder = Encoder::for_buffer_optional(ctx, encoding)?;
+        return encoder
+            .decode_from_string(string.to_string()?)
+            .or_throw(ctx);
+    }
+
+    if let Some(object) = needle.as_object() {
+        let object_bytes = ObjectBytes::from(ctx, object)?;
+        if let Some((array_buffer, byte_length, byte_offset)) = object_bytes.get_array_buffer()? {
+            return Ok(resolve_view_bytes(ctx, array_buffer, byte_length, byte_offset)?.to_vec());
+        }
+    }
+
+    Err(Exception::throw_type(
+        ctx,
+        "The \"value\" argument must be of type string or an instance of Buffer, TypedArray, or DataView",
+    ))
+}
+
+fn find_forward(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize> {
+    if start > haystack.len() {
+        return needle.is_empty().then_some(haystack.len());
+    }
+    memmem::find(&haystack[start..], needle).map(|index| index + start)
+}
+
+fn find_backward(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize> {
+    let end = start.saturating_add(needle.len()).min(haystack.len());
+    memmem::rfind(&haystack[..end], needle)
+}
+
+fn forward_offset(offset: Option<isize>, len: usize) -> usize {
+    match offset {
+        Some(offset) if offset < 0 => (len as isize + offset).max(0) as usize,
+        Some(offset) => offset as usize,
+        None => 0,
+    }
+}
+
+fn backward_offset(offset: Option<isize>, len: usize) -> Option<usize> {
+    match offset {
+        Some(offset) if offset < 0 => {
+            let start = len as isize + offset;
+            (start >= 0).then_some(start as usize)
+        },
+        Some(offset) => Some((offset as usize).min(len)),
+        None => Some(len),
+    }
+}
+
+// Node takes the encoding in place of the offset, reads undefined as no offset
+// and null as zero, and truncates a fractional offset towards zero.
+fn search_offset<'js>(
+    ctx: &Ctx<'js>,
+    offset: Option<&Value<'js>>,
+    encoding: &mut Option<String>,
+) -> Result<Option<isize>> {
+    let Some(offset) = offset else {
+        return Ok(None);
+    };
+
+    if offset.is_undefined() {
+        return Ok(None);
+    }
+
+    if offset.is_null() {
+        return Ok(Some(0));
+    }
+
+    if let Some(label) = offset.as_string() {
+        *encoding = Some(label.to_string()?);
+        return Ok(None);
+    }
+
+    if let Some(number) = offset.as_number() {
+        if number.is_nan() {
+            return Ok(None);
+        }
+        return Ok(Some(number.trunc() as isize));
+    }
+
+    Err(Exception::throw_type(
+        ctx,
+        "The \"offset\" argument must be of type number",
+    ))
+}
+
+fn index_of<'js>(
+    this: This<Object<'js>>,
+    ctx: Ctx<'js>,
+    needle: Value<'js>,
+    offset: Opt<Value<'js>>,
+    encoding: Opt<Option<String>>,
+) -> Result<i32> {
+    let typed_array = TypedArray::<u8>::from_object(this.0)?;
+    let haystack: &[u8] = unsafe { typed_array.as_slice() };
+    let mut encoding = encoding.0.flatten();
+    let offset = search_offset(&ctx, offset.0.as_ref(), &mut encoding)?;
+    let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
+    let start = forward_offset(offset, haystack.len());
+
+    Ok(find_forward(haystack, &needle, start).map_or(-1, |index| index as i32))
+}
+
+fn last_index_of<'js>(
+    this: This<Object<'js>>,
+    ctx: Ctx<'js>,
+    needle: Value<'js>,
+    offset: Opt<Value<'js>>,
+    encoding: Opt<Option<String>>,
+) -> Result<i32> {
+    let typed_array = TypedArray::<u8>::from_object(this.0)?;
+    let haystack: &[u8] = unsafe { typed_array.as_slice() };
+    let mut encoding = encoding.0.flatten();
+    let offset = search_offset(&ctx, offset.0.as_ref(), &mut encoding)?;
+    let needle = get_search_needle(&ctx, &needle, encoding.as_deref())?;
+
+    let Some(start) = backward_offset(offset, haystack.len()) else {
+        return Ok(-1);
+    };
+
+    Ok(find_backward(haystack, &needle, start).map_or(-1, |index| index as i32))
+}
+
+fn includes<'js>(
+    this: This<Object<'js>>,
+    ctx: Ctx<'js>,
+    needle: Value<'js>,
+    offset: Opt<Value<'js>>,
+    encoding: Opt<Option<String>>,
+) -> Result<bool> {
+    Ok(index_of(this, ctx, needle, offset, encoding)? != -1)
+}
+
 pub(crate) fn set_prototype<'js>(ctx: &Ctx<'js>, constructor: Object<'js>) -> Result<()> {
     let _ = &constructor.set("alloc", Func::from(alloc))?;
     let _ = &constructor.set("allocUnsafe", Func::from(alloc_unsafe))?;
@@ -1047,6 +1192,9 @@ pub(crate) fn set_prototype<'js>(ctx: &Ctx<'js>, constructor: Object<'js>) -> Re
     prototype.set(PredefinedAtom::ToString, Func::from(to_string))?;
     prototype.set("write", Func::from(write))?;
     prototype.set("fill", Func::from(fill))?;
+    prototype.set("indexOf", Func::from(index_of))?;
+    prototype.set("lastIndexOf", Func::from(last_index_of))?;
+    prototype.set("includes", Func::from(includes))?;
 
     // Set all write and read methods
     for kind in NumberKind::iter() {
@@ -1206,6 +1354,88 @@ mod tests {
         .await;
     }
 
+    #[tokio::test]
+    async fn test_search_methods() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<BufferModule>(ctx.clone(), "buffer")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import { Buffer } from 'buffer';
+
+                        export async function test() {
+                            const b = Buffer.from("abcabc");
+                            return [
+                                b.indexOf("b"),
+                                b.indexOf("b", 2),
+                                b.indexOf(Buffer.from("ca")),
+                                b.indexOf("", 3),
+                                b.indexOf("z"),
+                                b.indexOf("b", -2),
+                                b.lastIndexOf("b"),
+                                b.lastIndexOf("b", 3),
+                                b.lastIndexOf(Buffer.from("ab")),
+                                b.lastIndexOf("z"),
+                                b.includes("bc"),
+                                b.includes(Buffer.from("zz")),
+                                b.includes("b", 2),
+                                Buffer.from([1, 2, 3]).indexOf(2),
+                                Buffer.from("héllo").indexOf("é"),
+                                b.indexOf("b", 0, "utf8"),
+                            ].join(",");
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(result, "1,4,2,3,-1,4,4,1,3,-1,true,false,true,1,1,1");
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_search_offsets_and_encoding() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<BufferModule>(ctx.clone(), "buffer")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import { Buffer } from 'buffer';
+
+                        export async function test() {
+                            const b = Buffer.from("abcb");
+                            return [
+                                b.indexOf("b", NaN),
+                                b.lastIndexOf("b", NaN),
+                                b.indexOf("b", 0, undefined),
+                                b.lastIndexOf("b", 0, undefined),
+                                b.includes("b", 0, undefined),
+                            ].join(",");
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(result, "1,3,1,-1,true");
+            })
+        })
+        .await;
+    }
     #[tokio::test]
     async fn test_fill_with_a_string() {
         test_async_with(|ctx| {

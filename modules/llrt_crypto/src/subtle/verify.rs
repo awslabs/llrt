@@ -5,7 +5,7 @@ use std::future::Future;
 use crate::provider::{modern, CryptoError, CryptoProvider, HmacProvider};
 use ctutils::CtEq;
 use llrt_utils::bytes::ObjectBytes;
-use rquickjs::{Class, Ctx, FromJs, Result, Value};
+use rquickjs::{CatchResultExt, Class, Ctx, FromJs, Result, ThrowResultExt, Value};
 
 use crate::CRYPTO_PROVIDER;
 
@@ -29,7 +29,7 @@ pub fn subtle_verify<'js>(
     // Keep preparation outside the async block: Rust async function bodies are deferred until
     // polled, while WebCrypto requires call-time algorithm normalization and input snapshotting.
     // Retaining the Result lets preparation failures reject the rquickjs-created Promise.
-    let prepared = prepare_verify(&ctx, algorithm, key, signature, data);
+    let prepared = prepare_verify(&ctx, algorithm, key, signature, data).catch(&ctx);
 
     async move {
         let PreparedVerify {
@@ -37,7 +37,7 @@ pub fn subtle_verify<'js>(
             key,
             signature,
             data,
-        } = prepared?;
+        } = prepared.throw(&ctx)?;
         let key = key.borrow();
         if key.name.as_ref() != algorithm.name() {
             return algorithm_invalid_access_error(&ctx, algorithm.name());

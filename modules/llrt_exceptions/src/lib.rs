@@ -17,7 +17,8 @@ use rquickjs::{
     function::{Constructor, Opt},
     object::{Accessor, Property},
     prelude::{Func, This},
-    qjs, Class, Coerced, Ctx, Error, Exception, FromJs, IntoJs, JsLifetime, Object, Result, Value,
+    qjs, Class, Coerced, Ctx, Error, Exception, FromJs, Function, IntoJs, JsLifetime, Object,
+    Result, Value,
 };
 
 mod invalid_arg_type;
@@ -28,14 +29,20 @@ pub use invalid_arg_type::throw_invalid_arg_type;
 struct ExceptionPrimordials<'js> {
     constructor_dom_exception: Constructor<'js>,
     constructor_quota_exceeded_error: Constructor<'js>,
+    getter_error_stack: Function<'js>,
 }
 
 impl<'js> Primordial<'js> for ExceptionPrimordials<'js> {
     fn new(ctx: &Ctx<'js>) -> Result<Self> {
         let globals = ctx.globals();
+        let primordials = BasePrimordials::get(ctx)?;
+        let stack_descriptor: Object = primordials
+            .function_get_own_property_descriptor
+            .call((primordials.prototype_error.clone(), "stack"))?;
         Ok(Self {
             constructor_dom_exception: globals.get(DOMException::NAME)?,
             constructor_quota_exceeded_error: globals.get("QuotaExceededError")?,
+            getter_error_stack: stack_descriptor.get(PredefinedAtom::Getter)?,
         })
     }
 }
@@ -175,11 +182,18 @@ impl DOMException {
             .constructor_error
             .construct((message.clone(),))?;
 
+        // Error.prepareStackTrace can return any value
+        let stack = new
+            .get::<_, Value>(PredefinedAtom::Stack)?
+            .as_string()
+            .and_then(|stack| stack.to_string().ok())
+            .unwrap_or_default();
+
         Ok(Self {
             name: name.as_str().to_string(),
             code: name.code(),
             message,
-            stack: new.get::<_, String>(PredefinedAtom::Stack)?,
+            stack,
         })
     }
 
@@ -431,18 +445,20 @@ pub fn init(ctx: &Ctx<'_>) -> Result<()> {
 
 // https://tc39.es/proposal-error-stack-accessor/ moves `stack` to an accessor
 // on `Error.prototype`, so DOMException inherits it instead of exposing its own.
-// QuickJS still gives plain Error instances an own `stack` data property, which
-// shadows this accessor, so the getter only runs for DOMException instances.
+// QuickJS keeps the stack of plain Errors in an internal slot that only its own
+// getter can read, so everything but DOMException goes to that getter.
 fn define_error_stack_accessor<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let prototype_error = BasePrimordials::get(ctx)?.prototype_error.clone();
     prototype_error.prop(
         PredefinedAtom::Stack,
         Accessor::new(
-            |this: This<Value<'js>>| -> Result<String> {
-                let stack = Class::<DOMException>::from_value(&this.0)
-                    .ok()
-                    .map(|cls| cls.borrow().stack.clone());
-                Ok(stack.unwrap_or_default())
+            |ctx: Ctx<'js>, this: This<Value<'js>>| -> Result<Value<'js>> {
+                if let Ok(exception) = Class::<DOMException>::from_value(&this.0) {
+                    return exception.borrow().stack.as_str().into_js(&ctx);
+                }
+                ExceptionPrimordials::get(&ctx)?
+                    .getter_error_stack
+                    .call((this,))
             },
             |ctx: Ctx<'js>, this: This<Value<'js>>, value: Value<'js>| -> Result<()> {
                 // SetterThatIgnoresPrototypeProperties: never install on the

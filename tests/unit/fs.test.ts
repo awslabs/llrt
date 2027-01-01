@@ -36,6 +36,7 @@ const {
   rm,
   rmdir,
   lstat,
+  open,
   symlink,
   writeFile,
 } = promises;
@@ -345,6 +346,93 @@ describe("writeFileSync", () => {
       rmdirSync(tmpDir, { recursive: true });
     });
   }
+});
+
+Object.entries({
+  writeFile,
+  writeFileSync: async (...args: Parameters<typeof writeFileSync>) =>
+    writeFileSync(...args),
+}).forEach(([name, write]) => {
+  describe(`${name} options`, () => {
+    let tmpDir: string;
+    let filePath: string;
+    const contents = () => readFileSync(filePath, "latin1");
+
+    beforeEach(() => {
+      tmpDir = mkdtempSync(path.join(os.tmpdir(), "test-"));
+      filePath = path.join(tmpDir, "test");
+    });
+
+    afterEach(() => {
+      rmSync(tmpDir, { recursive: true });
+    });
+
+    it("should decode strings with the encoding", async () => {
+      await write(filePath, "aGVsbG8=", "base64");
+      expect(contents()).toEqual("hello");
+
+      await write(filePath, "68656c6c6f", { encoding: "hex" });
+      expect(contents()).toEqual("hello");
+
+      await write(filePath, "\u00e9", "latin1");
+      expect(contents()).toEqual("\u00e9");
+
+      await write(filePath, "\u00e9", { encoding: null });
+      expect(contents()).toEqual("\u00c3\u00a9");
+    });
+
+    it("should ignore the encoding for binary data", async () => {
+      await write(filePath, Buffer.from("aGVsbG8="), "base64");
+      expect(contents()).toEqual("aGVsbG8=");
+    });
+
+    it("should append to the file with the flag a", async () => {
+      await write(filePath, "a", { flag: "a" });
+      await write(filePath, "b", { flag: "a" });
+      expect(contents()).toEqual("ab");
+
+      await write(filePath, "c", { flag: "w" });
+      expect(contents()).toEqual("c");
+    });
+
+    it("should not overwrite the file with the flag wx", async () => {
+      await write(filePath, "a", { flag: "wx" });
+      await expect(write(filePath, "b", { flag: "wx" })).rejects.toThrow(
+        /Can't write file/
+      );
+      expect(contents()).toEqual("a");
+    });
+
+    it("should keep the file if an option is invalid", async () => {
+      await write(filePath, "a", undefined);
+      await expect(write(filePath, "b", "unknown" as any)).rejects.toThrow(
+        /Unknown encoding/
+      );
+      await expect(
+        write(filePath, "b", { flag: "unknown" as any })
+      ).rejects.toThrow(/Invalid flags/);
+      expect(contents()).toEqual("a");
+    });
+  });
+});
+
+describe("open", () => {
+  it("should create the file with the flags a+ and ax+", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "test-"));
+
+    for (const flags of ["a+", "ax+"] as const) {
+      const filePath = path.join(tmpDir, flags);
+      const file = await open(filePath, flags);
+      await file.write("hello");
+      await file.close();
+      expect(readFileSync(filePath, "utf8")).toEqual("hello");
+    }
+    await expect(open(path.join(tmpDir, "ax+"), "ax+")).rejects.toThrow(
+      /Cannot open file/
+    );
+
+    await rmdir(tmpDir, { recursive: true });
+  });
 });
 
 describe("rm", () => {

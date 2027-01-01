@@ -37,17 +37,39 @@ pub mod deflate {
 
 #[cfg(any(feature = "flate2-c", feature = "flate2-rust"))]
 pub mod gz {
-    use std::io::Read;
+    use std::io::{BufRead, Read, Result};
 
-    use flate2::read::{GzDecoder, GzEncoder};
     pub use flate2::Compression;
+    use flate2::{bufread, read::GzEncoder};
 
     pub fn encoder<R: Read>(r: R, level: Compression) -> GzEncoder<R> {
         GzEncoder::new(r, level)
     }
 
-    pub fn decoder<R: Read>(r: R) -> GzDecoder<R> {
-        GzDecoder::new(r)
+    pub fn decoder<R: BufRead>(r: R) -> GzDecoder<R> {
+        GzDecoder(Some(bufread::GzDecoder::new(r)))
+    }
+
+    /// Decodes all members of the gzip data. Like in Node.js, a zero byte after a member is padding
+    /// and ends the data.
+    pub struct GzDecoder<R>(Option<bufread::GzDecoder<R>>);
+
+    impl<R: BufRead> Read for GzDecoder<R> {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+            while let Some(member) = &mut self.0 {
+                let len = member.read(buf)?;
+                if len > 0 || buf.is_empty() {
+                    return Ok(len);
+                }
+                let has_next = matches!(member.get_mut().fill_buf()?.first(), Some(1..));
+                self.0 = self
+                    .0
+                    .take()
+                    .filter(|_| has_next)
+                    .map(|member| bufread::GzDecoder::new(member.into_inner()));
+            }
+            Ok(0)
+        }
     }
 }
 

@@ -10,7 +10,7 @@ use rquickjs::{
 };
 use url::{quirks, Url};
 
-use super::url_search_params::URLSearchParams;
+use super::url_search_params::{SharedUrl, URLSearchParams};
 
 /// Represents a JavaScript
 /// [`URL`](https://developer.mozilla.org/en-US/docs/Web/API/URL/URL) as defined
@@ -19,7 +19,7 @@ use super::url_search_params::URLSearchParams;
 #[rquickjs::class]
 pub struct URL<'js> {
     #[qjs(skip_trace)]
-    url: Rc<RefCell<Url>>,
+    url: Rc<RefCell<SharedUrl>>,
     search_params: Class<'js, URLSearchParams>,
 }
 
@@ -27,37 +27,28 @@ pub struct URL<'js> {
 impl<'js> URL<'js> {
     #[qjs(constructor)]
     pub fn new(ctx: Ctx<'js>, input: Value<'js>, base: Opt<Value<'js>>) -> Result<Self> {
-        // USVString conversion per WHATWG URL spec: lone UTF-16 surrogates
-        // must be replaced with U+FFFD (not rejected) before the basic URL
-        // parser runs (WPT `url-origin.any.js` passes URLs containing lone
-        // surrogates and expects them to parse).
-        let input: Result<String> = if input.is_string() {
-            llrt_utils::bytes::get_lossy_string(input.clone())
-        } else {
-            Coerced::<String>::from_js(&ctx, input.clone()).map(|c| c.0)
-        };
-        if let Some(base) = base.into_inner() {
-            if let Some(base) = base.as_string() {
-                if let Ok(base) = base.to_string() {
-                    let base_url: Url = base
-                        .parse()
-                        .map_err(|_| Exception::throw_type(&ctx, "Invalid base URL"))?;
-                    // Work around a url-crate normalization that loses the
-                    // host when a file:// URL's path starts with a Windows
-                    // drive letter (WPT url-constructor.any.js file-URL-
-                    // with-host base cases). Extract the host manually
-                    // from the original source string and preserve it.
-                    let base_url = super::preserve_file_url_host(&base, base_url);
-                    if let Ok(input) = input {
-                        let mut joined = base_url
-                            .join(input.as_str())
-                            .map_err(|_| Exception::throw_type(&ctx, "Invalid URL"))?;
-                        super::restore_file_url_host(&base_url, &mut joined);
-                        return Self::from_url(ctx, joined);
-                    }
-                    return Self::from_str(ctx, &base);
-                }
+        let input = to_usv_string(&ctx, input);
+        // `undefined` is the same as no base. Everything else, such as a `URL`
+        // object, is converted to a string.
+        if let Some(base) = base.into_inner().filter(|base| !base.is_undefined()) {
+            let base = to_usv_string(&ctx, base)?;
+            let base_url: Url = base
+                .parse()
+                .map_err(|_| Exception::throw_type(&ctx, "Invalid base URL"))?;
+            // Work around a url-crate normalization that loses the
+            // host when a file:// URL's path starts with a Windows
+            // drive letter (WPT url-constructor.any.js file-URL-
+            // with-host base cases). Extract the host manually
+            // from the original source string and preserve it.
+            let base_url = super::preserve_file_url_host(&base, base_url);
+            if let Ok(input) = input {
+                let mut joined = base_url
+                    .join(input.as_str())
+                    .map_err(|_| Exception::throw_type(&ctx, "Invalid URL"))?;
+                super::restore_file_url_host(&base_url, &mut joined);
+                return Self::from_url(ctx, joined);
             }
+            return Self::from_str(ctx, &base);
         }
         if let Ok(input) = input {
             Self::from_str(ctx, input.as_str())
@@ -68,56 +59,63 @@ impl<'js> URL<'js> {
 
     #[qjs(get)]
     pub fn hash(&self) -> String {
-        quirks::hash(&self.url.borrow()).to_string()
+        quirks::hash(self.url.borrow().raw_url()).to_string()
     }
 
     #[qjs(set, rename = "hash")]
     pub fn set_hash(&mut self, hash: String) -> String {
         self.before_mutation();
-        quirks::set_hash(&mut self.url.borrow_mut(), &hash);
+        quirks::set_hash(self.url.borrow_mut().url_mut(), &hash);
         hash
     }
 
     #[qjs(get)]
     pub fn host(&self) -> String {
-        quirks::host(&self.url.borrow()).to_string()
+        quirks::host(self.url.borrow().raw_url()).to_string()
     }
 
     #[qjs(set, rename = "host")]
     pub fn set_host(&mut self, host: Coerced<String>) -> String {
         self.before_mutation();
-        let _ = quirks::set_host(&mut self.url.borrow_mut(), &host);
+        let _ = quirks::set_host(self.url.borrow_mut().url_mut(), &host);
         host.0
     }
 
     #[qjs(get)]
     pub fn hostname(&self) -> String {
-        quirks::hostname(&self.url.borrow()).to_string()
+        quirks::hostname(self.url.borrow().raw_url()).to_string()
     }
 
     #[qjs(set, rename = "hostname")]
     pub fn set_hostname(&mut self, hostname: Coerced<String>) -> String {
         self.before_mutation();
-        let _ = quirks::set_hostname(&mut self.url.borrow_mut(), hostname.as_str());
-        super::strip_path_sentinel(&mut self.url.borrow_mut());
+        let mut shared = self.url.borrow_mut();
+        let url = shared.url_mut();
+        let _ = quirks::set_hostname(url, hostname.as_str());
+        super::strip_path_sentinel(url);
         hostname.0
     }
 
     #[qjs(get)]
     pub fn href(&self) -> String {
-        quirks::href(&self.url.borrow()).to_string()
+        let mut shared = self.url.borrow_mut();
+        shared.sync_if_dirty();
+        quirks::href(shared.raw_url()).to_string()
     }
 
     #[qjs(set, rename = "href")]
     pub fn set_href(&mut self, href: String) -> String {
         self.before_mutation();
-        let _ = quirks::set_href(&mut self.url.borrow_mut(), &href);
+        let mut shared = self.url.borrow_mut();
+        let _ = quirks::set_href(shared.url_mut(), &href);
+        shared.invalidate_pairs();
         href
     }
 
     #[qjs(get)]
     pub fn origin(&self) -> String {
-        let url = self.url.borrow();
+        let shared = self.url.borrow();
+        let url = shared.raw_url();
         // Per WHATWG URL spec §6.2, origin of a blob URL is computed by parsing
         // the path as a URL. If the result's scheme is HTTP(S), return that
         // URL's origin; otherwise, return an opaque (null) origin. The `url`
@@ -130,44 +128,44 @@ impl<'js> URL<'js> {
                 _ => "null".into(),
             };
         }
-        quirks::origin(&url)
+        quirks::origin(url)
     }
 
     #[qjs(get)]
     pub fn password(&self) -> String {
-        quirks::password(&self.url.borrow()).to_string()
+        quirks::password(self.url.borrow().raw_url()).to_string()
     }
 
     #[qjs(set, rename = "password")]
     pub fn set_password(&mut self, password: Coerced<String>) -> String {
         self.before_mutation();
-        let _ = quirks::set_password(&mut self.url.borrow_mut(), &password);
+        let _ = quirks::set_password(self.url.borrow_mut().url_mut(), &password);
         password.0
     }
 
     #[qjs(get)]
     pub fn pathname(&self) -> String {
-        quirks::pathname(&self.url.borrow()).to_string()
+        quirks::pathname(self.url.borrow().raw_url()).to_string()
     }
 
     #[qjs(set, rename = "pathname")]
     pub fn set_pathname(&mut self, pathname: Coerced<String>) -> String {
         self.before_mutation();
-        quirks::set_pathname(&mut self.url.borrow_mut(), pathname.as_str());
+        quirks::set_pathname(self.url.borrow_mut().url_mut(), pathname.as_str());
         // Per WHATWG URL spec, a non-special URL with an empty host can have
         // its path erased (WPT `url-setters.any.js` "Non-special URLs with
         // an empty host can have their paths erased"). The `url` crate
         // forces a single `/` after the authority; strip it when the caller
         // set an empty pathname on such a URL.
         if pathname.0.is_empty() {
-            super::erase_empty_host_path(&mut self.url.borrow_mut());
+            super::erase_empty_host_path(self.url.borrow_mut().raw_url_mut());
         }
         pathname.0
     }
 
     #[qjs(get)]
     pub fn port(&self) -> String {
-        quirks::port(&self.url.borrow()).to_string()
+        quirks::port(self.url.borrow().raw_url()).to_string()
     }
 
     #[qjs(set, rename = "port")]
@@ -186,14 +184,14 @@ impl<'js> URL<'js> {
             // existing port). An empty ORIGINAL value, however, clears the
             // port.
             if port_string.is_empty() {
-                let _ = quirks::set_port(&mut self.url.borrow_mut(), "");
+                let _ = quirks::set_port(self.url.borrow_mut().url_mut(), "");
             } else {
                 let stripped: String = port_string
                     .chars()
                     .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
                     .collect();
                 if !stripped.is_empty() {
-                    let _ = quirks::set_port(&mut self.url.borrow_mut(), &stripped);
+                    let _ = quirks::set_port(self.url.borrow_mut().url_mut(), &stripped);
                 }
                 // stripped is empty → parse failure per spec → no-op
             }
@@ -203,25 +201,29 @@ impl<'js> URL<'js> {
 
     #[qjs(get)]
     pub fn protocol(&self) -> String {
-        quirks::protocol(&self.url.borrow()).to_string()
+        quirks::protocol(self.url.borrow().raw_url()).to_string()
     }
 
     #[qjs(set, rename = "protocol")]
     pub fn set_protocol(&mut self, protocol: Coerced<String>) -> String {
         self.before_mutation();
-        let _ = quirks::set_protocol(&mut self.url.borrow_mut(), &protocol);
+        let _ = quirks::set_protocol(self.url.borrow_mut().url_mut(), &protocol);
         protocol.0
     }
 
     #[qjs(get)]
     pub fn search(&self) -> String {
-        quirks::search(&self.url.borrow()).to_string()
+        let mut shared = self.url.borrow_mut();
+        shared.sync_if_dirty();
+        quirks::search(shared.raw_url()).to_string()
     }
 
     #[qjs(set, rename = "search")]
     pub fn set_search(&mut self, search: Coerced<String>) -> String {
         self.before_mutation();
-        quirks::set_search(&mut self.url.borrow_mut(), &search);
+        let mut shared = self.url.borrow_mut();
+        quirks::set_search(shared.url_mut(), &search);
+        shared.invalidate_pairs();
         search.0
     }
 
@@ -237,13 +239,13 @@ impl<'js> URL<'js> {
 
     #[qjs(get)]
     pub fn username(&self) -> String {
-        quirks::username(&self.url.borrow()).to_string()
+        quirks::username(self.url.borrow().raw_url()).to_string()
     }
 
     #[qjs(set, rename = "username")]
     pub fn set_username(&mut self, username: Coerced<String>) -> String {
         self.before_mutation();
-        let _ = quirks::set_username(&mut self.url.borrow_mut(), &username);
+        let _ = quirks::set_username(self.url.borrow_mut().url_mut(), &username);
         username.0
     }
 
@@ -292,8 +294,8 @@ impl<'js> URL<'js> {
     }
 
     fn build(ctx: Ctx<'js>, url: Url) -> Result<Self> {
-        let shared = Rc::new(RefCell::new(url));
-        let search_params = Class::instance(ctx, URLSearchParams::from_url(&shared))?;
+        let shared = Rc::new(RefCell::new(SharedUrl::new(url)));
+        let search_params = Class::instance(ctx, URLSearchParams::from_shared_url(&shared))?;
         Ok(Self {
             url: shared,
             search_params,
@@ -301,11 +303,24 @@ impl<'js> URL<'js> {
     }
 
     fn before_mutation(&mut self) {
-        super::convert_trailing_space(&mut self.url.borrow_mut());
+        super::convert_trailing_space(self.url.borrow_mut().url_mut());
     }
 
     pub(crate) fn inner_url(&self) -> std::cell::Ref<'_, Url> {
-        self.url.borrow()
+        self.url.borrow_mut().sync_if_dirty();
+        std::cell::Ref::map(self.url.borrow(), |s| s.raw_url())
+    }
+}
+
+/// USVString conversion per WHATWG URL spec: lone UTF-16 surrogates must be
+/// replaced with U+FFFD (not rejected) before the basic URL parser runs (WPT
+/// `url-origin.any.js` passes URLs containing lone surrogates and expects them
+/// to parse).
+fn to_usv_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
+    if value.is_string() {
+        llrt_utils::bytes::get_lossy_string(value)
+    } else {
+        Coerced::<String>::from_js(ctx, value).map(|c| c.0)
     }
 }
 
@@ -343,4 +358,88 @@ pub fn url_to_http_options<'js>(ctx: Ctx<'js>, url: Class<'js, URL<'js>>) -> Res
     }
 
     Ok(obj)
+}
+
+#[cfg(test)]
+mod tests {
+    use llrt_test::test_sync_with;
+    use llrt_utils::primordials::{BasePrimordials, Primordial};
+    use rquickjs::CatchResultExt;
+
+    use super::*;
+
+    async fn assert_eval(script: &'static str, expected: &'static str) {
+        test_sync_with(move |ctx| {
+            BasePrimordials::init(&ctx)?;
+            Class::<URLSearchParams>::define(&ctx.globals())?;
+            Class::<URL>::define(&ctx.globals())?;
+            let result: String = ctx.eval(script).catch(&ctx).unwrap();
+            assert_eq!(result, expected);
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_base_is_converted_to_string() {
+        assert_eval(
+            r#"
+            const base = new URL("https://example.com/a/b");
+            [
+                new URL("/x", base).href,
+                new URL("x", { toString: () => "https://example.org/c/" }).href,
+                URL.parse("y", base).href,
+                URL.canParse("/x", base),
+            ].join(" ")
+            "#,
+            "https://example.com/x https://example.org/c/x https://example.com/a/y true",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_undefined_base_is_no_base() {
+        assert_eval(
+            r#"
+            [
+                new URL("https://example.com/x", undefined).href,
+                URL.canParse("/x", undefined),
+            ].join(" ")
+            "#,
+            "https://example.com/x false",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_invalid_base() {
+        assert_eval(
+            r#"
+            [null, 1, {}, "x"].map((base) => {
+                try {
+                    return new URL("https://example.com/", base).href;
+                } catch (e) {
+                    return e.name;
+                }
+            }).join(" ")
+            "#,
+            "TypeError TypeError TypeError TypeError",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_base_conversion_error_is_thrown() {
+        assert_eval(
+            r#"
+            try {
+                new URL("/x", { toString() { throw new RangeError("no") } }).href
+            } catch (e) {
+                e.name
+            }
+            "#,
+            "RangeError",
+        )
+        .await
+    }
 }

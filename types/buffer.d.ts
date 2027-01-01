@@ -389,6 +389,34 @@ declare module "buffer" {
       encoding?: BufferEncoding
     ): number;
     /**
+     * If `value` is a string, it is interpreted in `encoding`; a `Buffer` or
+     * `Uint8Array` is searched for byte for byte; a number is matched as a
+     * single byte. Returns the index of the first occurrence, or `-1`.
+     */
+    indexOf(
+      value: string | number | Uint8Array,
+      byteOffset?: number,
+      encoding?: BufferEncoding
+    ): number;
+    /**
+     * Like `indexOf`, but searches backwards from `byteOffset` (default: the
+     * end of the buffer).
+     */
+    lastIndexOf(
+      value: string | number | Uint8Array,
+      byteOffset?: number,
+      encoding?: BufferEncoding
+    ): number;
+    /**
+     * Returns `true` if the buffer contains `value`, which is interpreted as in
+     * `indexOf`.
+     */
+    includes(
+      value: string | number | Uint8Array,
+      byteOffset?: number,
+      encoding?: BufferEncoding
+    ): boolean;
+    /**
      * Decodes `buf` to a string according to the specified character encoding in`encoding`. `start` and `end` may be passed to decode only a subset of `buf`.
      *
      * If `encoding` is `'utf8'` and a byte sequence in the input is not valid UTF-8,
