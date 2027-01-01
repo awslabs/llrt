@@ -4,10 +4,12 @@ mod calendar;
 mod duration;
 mod instant;
 mod now;
+mod options;
 mod plain_date;
 mod plain_date_time;
 mod plain_time;
 mod relative_to;
+mod types;
 mod utils;
 mod zoned_date_time;
 

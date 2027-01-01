@@ -1,17 +1,22 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-use icu_calendar::options::{DateAddOptions, DateFromFieldsOptions, Overflow as IcuOverflow};
+use std::cmp::Ordering;
+
+use icu_calendar::options::{
+    DateAddOptions, DateDifferenceOptions, DateDurationUnit, DateFromFieldsOptions,
+    Overflow as IcuOverflow,
+};
 use icu_calendar::types::{DateDuration, DateFields as IcuDateFields};
 pub(crate) use icu_calendar::AnyCalendarKind as IcuCalendarKind;
 use icu_calendar::{AnyCalendar, Date as IcuDate};
-use jiff::civil::{Date, Weekday};
-use jiff::{Span, SpanRelativeTo};
+use jiff::civil::{Date, DateDifference, Weekday};
+use jiff::{RoundMode, Span, SpanRelativeTo, Unit};
 use jiff_icu::{ConvertFrom, ConvertTryFrom};
 use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Exception, Result};
 
+use crate::types::{DateDifferenceSettings, Overflow};
 use crate::utils::span::SpanExt;
-use crate::utils::Overflow;
 
 use super::{
     CalendarDateFields, CalendarOps, DateFields, DAY_OUT_OF_RANGE, INVALID_DATE, MISSING_DAY,
@@ -117,7 +122,7 @@ impl IcuCalendar {
         Date::convert_try_from(date).or_throw_range(ctx, INVALID_DATE)
     }
 
-    fn date_duration(ctx: &Ctx<'_>, span: Span) -> Result<DateDuration> {
+    fn span_to_icu_date_duration(ctx: &Ctx<'_>, span: Span) -> Result<DateDuration> {
         let years = u32::from(span.get_years().unsigned_abs());
         let months = span.get_months().unsigned_abs();
         let weeks = span.get_weeks().unsigned_abs();
@@ -139,6 +144,81 @@ impl IcuCalendar {
             weeks,
             days: days.unsigned_abs(),
         })
+    }
+
+    fn date_until_to_duration(
+        &self,
+        ctx: &Ctx<'_>,
+        one: &Date,
+        two: &Date,
+        largest: Unit,
+    ) -> Result<DateDuration> {
+        let mut options = DateDifferenceOptions::default();
+        options.largest_unit = Some(unit_to_icu_duration_unit(ctx, largest)?);
+        self.to_icu_date(one)
+            .try_until_with_options(&self.to_icu_date(two), options)
+            .or_throw_range(ctx, INVALID_DATE)
+    }
+
+    fn date_until_to_span(
+        &self,
+        ctx: &Ctx<'_>,
+        one: &Date,
+        two: &Date,
+        largest: Unit,
+    ) -> Result<Span> {
+        let duration = self.date_until_to_duration(ctx, one, two, largest)?;
+        Ok(date_duration_to_span(duration))
+    }
+
+    fn round_date_until(
+        &self,
+        ctx: &Ctx<'_>,
+        one: &Date,
+        two: &Date,
+        settings: DateDifferenceSettings,
+    ) -> Result<Date> {
+        let DateDifferenceSettings {
+            smallest_unit: smallest,
+            increment,
+            mode,
+            ..
+        } = settings;
+        let direction = match two.cmp(one) {
+            Ordering::Less => -1,
+            Ordering::Equal => return Ok(*one),
+            Ordering::Greater => 1,
+        };
+        let unit_difference = self.date_until_to_duration(ctx, one, two, smallest)?;
+        let unit_count = date_duration_unit_count(ctx, unit_difference, smallest)?;
+        let truncated_count =
+            direction * (unit_count.unsigned_abs() as i64 / increment) * increment;
+        let near = self.date_add(
+            ctx,
+            one,
+            date_unit_count_to_span(ctx, smallest, truncated_count)?,
+            Overflow::Constrain,
+        )?;
+        if near == *two {
+            return Ok(near);
+        }
+
+        let far = self.date_add(
+            ctx,
+            one,
+            date_unit_count_to_span(ctx, smallest, truncated_count + direction * increment)?,
+            Overflow::Constrain,
+        )?;
+        let round_away = should_round_away_from_zero(
+            ctx,
+            mode,
+            direction,
+            truncated_count,
+            increment,
+            (near - *two).get_days().unsigned_abs(),
+            (far - *two).get_days().unsigned_abs(),
+        )?;
+        Ok(if round_away { far } else { near })
     }
 }
 
@@ -211,7 +291,7 @@ impl CalendarOps for IcuCalendar {
         });
         let date = self
             .to_icu_date(date)
-            .try_added_with_options(Self::date_duration(ctx, span)?, options)
+            .try_added_with_options(Self::span_to_icu_date_duration(ctx, span)?, options)
             .or_throw_range(ctx, INVALID_DATE)?;
         Date::convert_try_from(date).or_throw_range(ctx, INVALID_DATE)
     }
@@ -219,4 +299,98 @@ impl CalendarOps for IcuCalendar {
     fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date> {
         self.date_add(ctx, date, span.negate(), opt)
     }
+
+    fn date_until(
+        &self,
+        ctx: &Ctx<'_>,
+        one: &Date,
+        two: &Date,
+        settings: DateDifferenceSettings,
+    ) -> Result<Span> {
+        let date_diff = DateDifference::new(*two)
+            .largest(settings.largest_unit)
+            .smallest(settings.smallest_unit)
+            .increment(settings.increment)
+            .mode(settings.mode);
+
+        one.until(date_diff).or_throw_range(ctx, "")?;
+
+        if settings.smallest_unit == Unit::Day && settings.increment == 1 {
+            return self.date_until_to_span(ctx, one, two, settings.largest_unit);
+        }
+
+        let rounded = self.round_date_until(ctx, one, two, settings)?;
+        self.date_until_to_span(ctx, one, &rounded, settings.largest_unit)
+    }
+}
+
+fn unit_to_icu_duration_unit(ctx: &Ctx<'_>, unit: Unit) -> Result<DateDurationUnit> {
+    match unit {
+        Unit::Year => Ok(DateDurationUnit::Years),
+        Unit::Month => Ok(DateDurationUnit::Months),
+        Unit::Week => Ok(DateDurationUnit::Weeks),
+        Unit::Day => Ok(DateDurationUnit::Days),
+        _ => Err(Exception::throw_range(ctx, "Invalid date difference unit")),
+    }
+}
+
+fn date_duration_unit_count(ctx: &Ctx<'_>, duration: DateDuration, unit: Unit) -> Result<i64> {
+    let count = match unit {
+        Unit::Year => duration.years,
+        Unit::Month => duration.months,
+        Unit::Week => duration.weeks,
+        Unit::Day => duration.days,
+        _ => return Err(Exception::throw_range(ctx, "Invalid date difference unit")),
+    };
+    let count = i64::from(count);
+    Ok(if duration.is_negative { -count } else { count })
+}
+
+fn date_duration_to_span(duration: DateDuration) -> Span {
+    let sign = if duration.is_negative { -1 } else { 1 };
+    Span::new()
+        .years(sign * i64::from(duration.years))
+        .months(sign * i64::from(duration.months))
+        .weeks(sign * i64::from(duration.weeks))
+        .days(sign * i64::from(duration.days))
+}
+
+fn date_unit_count_to_span(ctx: &Ctx<'_>, unit: Unit, count: i64) -> Result<Span> {
+    match unit {
+        Unit::Year => Ok(Span::new().years(count)),
+        Unit::Month => Ok(Span::new().months(count)),
+        Unit::Week => Ok(Span::new().weeks(count)),
+        Unit::Day => Ok(Span::new().days(count)),
+        _ => Err(Exception::throw_range(ctx, "Invalid date difference unit")),
+    }
+}
+
+fn should_round_away_from_zero(
+    ctx: &Ctx<'_>,
+    mode: RoundMode,
+    direction: i64,
+    truncated_count: i64,
+    increment: i64,
+    near_distance: u32,
+    far_distance: u32,
+) -> Result<bool> {
+    let tie_rounds_away = match mode {
+        RoundMode::Ceil => return Ok(direction > 0),
+        RoundMode::Floor => return Ok(direction < 0),
+        RoundMode::Expand => return Ok(true),
+        RoundMode::Trunc => return Ok(false),
+        RoundMode::HalfCeil => direction > 0,
+        RoundMode::HalfFloor => direction < 0,
+        RoundMode::HalfExpand => true,
+        RoundMode::HalfTrunc => false,
+        RoundMode::HalfEven => !(truncated_count / increment)
+            .unsigned_abs()
+            .is_multiple_of(2),
+        _ => return Err(Exception::throw_range(ctx, "Invalid rounding mode")),
+    };
+    Ok(match near_distance.cmp(&far_distance) {
+        Ordering::Less => false,
+        Ordering::Greater => true,
+        Ordering::Equal => tie_rounds_away,
+    })
 }

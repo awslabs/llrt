@@ -8,14 +8,19 @@ mod iso8601;
 
 use std::{borrow::Cow, error::Error, fmt, str::FromStr};
 
-use jiff::{civil::Date, fmt::temporal::DateTimeParser, Span};
+use jiff::{
+    civil::{Date, DateDifference},
+    fmt::temporal::DateTimeParser,
+    Span,
+};
 use llrt_utils::result::ResultExt;
 use rquickjs::{Class, Ctx, Exception, FromJs, Object, Result, Value};
 
-use crate::utils::{parse_temporal_calendar, Overflow};
-use crate::{
-    plain_date::PlainDate, plain_date_time::PlainDateTime, zoned_date_time::ZonedDateTime,
-};
+use crate::plain_date::PlainDate;
+use crate::plain_date_time::PlainDateTime;
+use crate::types::{DateDifferenceSettings, Overflow};
+use crate::utils::parse_temporal_calendar;
+use crate::zoned_date_time::ZonedDateTime;
 
 pub(crate) use fields::{DateFields, FieldSet, PreparedFields, TimeFields};
 use gregorian::GregorianCalendar;
@@ -76,8 +81,19 @@ pub(crate) trait CalendarOps {
     fn month_code(&self, date: &Date) -> String;
     fn date_add(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date>;
     fn date_subtract(&self, ctx: &Ctx<'_>, date: &Date, span: Span, opt: Overflow) -> Result<Date>;
-    fn date_until(&self, one: &Date, two: &Date) -> Span {
-        *two - *one
+    fn date_until(
+        &self,
+        ctx: &Ctx<'_>,
+        one: &Date,
+        two: &Date,
+        settings: DateDifferenceSettings,
+    ) -> Result<Span> {
+        let difference = DateDifference::new(*two)
+            .largest(settings.largest_unit)
+            .smallest(settings.smallest_unit)
+            .increment(settings.increment)
+            .mode(settings.mode);
+        one.until(difference).or_throw_range(ctx, "")
     }
 }
 
@@ -152,6 +168,10 @@ impl FromStr for Calendar {
     }
 }
 impl Calendar {
+    pub(crate) fn uses_native_date_arithmetic(&self) -> bool {
+        matches!(self.id(), "iso8601" | "gregory")
+    }
+
     pub(crate) fn ops(&self) -> &dyn CalendarOps {
         match self {
             Self::Iso8601(calendar) => calendar,

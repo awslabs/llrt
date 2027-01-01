@@ -5,10 +5,11 @@ use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Object, Result, Value};
 
 use crate::calendar::{Calendar, FieldSet, PreparedFields};
+use crate::types::Overflow;
 
 use super::date::DateExt;
 use super::time::TimeExt;
-use super::{get_overflow, Overflow, CONVERT_ERROR};
+use super::{get_overflow, CONVERT_ERROR};
 
 pub(crate) trait DateTimeExt {
     fn from_object(ctx: &Ctx<'_>, obj: &Object<'_>) -> Result<DateTime>;

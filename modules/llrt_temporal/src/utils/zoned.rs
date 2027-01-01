@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 use jiff::{
+    civil::Date,
     tz::{Disambiguation, OffsetConflict},
     ZonedDateTime as Zoned,
 };
@@ -8,10 +9,11 @@ use llrt_utils::result::ResultExt;
 use rquickjs::{Ctx, Object, Result, Value};
 
 use crate::calendar::{Calendar, FieldSet, PreparedFields};
+use crate::types::Overflow;
 
 use super::date_time::{date_time_from_fields, date_time_with_fields};
 use super::time_zone::{parse_temporal_offset, parse_temporal_time_zone};
-use super::{get_disambiguation, get_offset_conflict, get_overflow, Overflow, CONVERT_ERROR};
+use super::{get_disambiguation, get_offset_conflict, get_overflow, CONVERT_ERROR};
 
 pub(crate) trait ZonedExt {
     fn from_object_with_calendar(
@@ -107,5 +109,15 @@ pub(crate) fn from_fields(
     }
     tz.into_ambiguous_zoned_datetime(dt)
         .disambiguate(disambiguation)
+        .or_throw_range(ctx, "")
+}
+
+pub(crate) fn with_calendar_date(ctx: &Ctx<'_>, zoned: &Zoned, date: &Date) -> Result<Zoned> {
+    zoned
+        .with()
+        .year(date.year())
+        .month(date.month())
+        .day(date.day())
+        .build()
         .or_throw_range(ctx, "")
 }

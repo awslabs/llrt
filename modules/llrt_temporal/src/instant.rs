@@ -9,9 +9,9 @@ use rquickjs::{
     Result, Value,
 };
 
+use crate::options::round::RoundOptions;
 use crate::utils::parse_temporal_calendar;
 use crate::utils::time_zone::parse_temporal_time_zone;
-use crate::utils::timestamp_round::TimestampRoundOption;
 
 use super::duration::Duration;
 use super::extract_bigint_or_number;
@@ -80,9 +80,8 @@ impl Instant {
     }
 
     fn round(&self, ctx: Ctx<'_>, options: Value<'_>) -> Result<Self> {
-        let round = TimestampRoundOption::from_value(&ctx, &options)?;
-        let round = round.into_inner();
-        let ts = self.inner.round(round).or_throw_range(&ctx, "")?;
+        let options = RoundOptions::from_value(&ctx, &options)?;
+        let ts = options.instant_round(&ctx, self.inner)?;
         Ok(Self { inner: ts })
     }
 

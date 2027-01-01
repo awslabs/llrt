@@ -4,7 +4,7 @@ use jiff::civil::Time;
 use llrt_utils::result::ResultExt;
 use rquickjs::{Coerced, Ctx, Exception, FromJs, Object, Result, Value};
 
-use crate::utils::Overflow;
+use crate::types::Overflow;
 
 use super::{
     CalendarOps, HOUR_OUT_OF_RANGE, INVALID_TIME, MICROSECOND_OUT_OF_RANGE,
