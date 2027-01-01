@@ -126,6 +126,111 @@ describe("Hashing", () => {
     expect(buffer.length).toEqual(32);
     expect(unknown.length).toEqual(32);
   });
+
+  it("should decode strings with the input encoding in hash.update", () => {
+    const expected =
+      "ab530a13e45914982b79f9b7e3fba994cfd1f3fb22f71cea1afbf02b460c6d1d";
+    const update = (data: string, encoding: any) =>
+      createHash("sha256").update(data, encoding).digest("hex");
+
+    expect(update("6d657373616765", "hex")).toEqual(expected);
+    expect(update("6d657373616765", "HEX")).toEqual(expected);
+    expect(update("bWVzc2FnZQ==", "base64")).toEqual(expected);
+    expect(update("bWVzc2FnZQ", "base64url")).toEqual(expected);
+    expect(update("caf\u00e9", "latin1")).toEqual(
+      "dafd66c0b98965e688be1fc12942c09f0350e6be0685017c3f234e97d0adc92e"
+    );
+    expect(update("message", "utf16le")).toEqual(
+      "02a8dba95765283eef4f2c17a83e84d17fac88ccb83cb5f2212dedcfd4df8420"
+    );
+  });
+
+  it("should decode strings with the input encoding in hmac.update", () => {
+    let hash = createHmac("sha256", "key")
+      .update("mess")
+      .update("616765", "hex")
+      .digest("hex");
+    expect(hash).toEqual(
+      "6e9ef29b75fffc5b7abae527d58fdadb2fe42e7219011976917343065f58ed4a"
+    );
+  });
+
+  it("should use utf8 for missing and unknown input encodings", () => {
+    for (const encoding of ["utf8", undefined, null, "", "nope"] as any[]) {
+      let hash = createHash("sha256")
+        .update("caf\u00e9", encoding)
+        .digest("hex");
+      expect(hash).toEqual(
+        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e"
+      );
+    }
+  });
+
+  it("should use utf8 for an input encoding with a lone surrogate", () => {
+    for (const encoding of ["\ud800", "hex\udc00"] as any[]) {
+      const hash = createHash("sha256")
+        .update("caf\u00e9", encoding)
+        .digest("hex");
+      expect(hash).toEqual(
+        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e"
+      );
+
+      const hmac = createHmac("sha256", "key")
+        .update("caf\u00e9", encoding)
+        .digest("hex");
+      expect(hmac).toEqual(
+        "d16d57e1f4e2beb8dfeb4c1f56a05ba9d1df33457de1058444369792bc7d8a78"
+      );
+    }
+  });
+
+  it("should accept the ucs2, ucs-2, binary and ascii input encodings", () => {
+    const utf16le = [
+      "8c9f3eed8d0b4c75bdde53bf22d847cb5a1b1318e9d5ce0186142c5602ca9baa",
+      "4b09263f94cd259ce8b833e5226b6ff3aeb3d60747698e94d83fae9564309124",
+    ];
+    const latin1 = [
+      "dafd66c0b98965e688be1fc12942c09f0350e6be0685017c3f234e97d0adc92e",
+      "c4ec4a7750c4d6ba8a3b8945cd7b4bf01a6599ca047d13dc7ef8857d02a78d3a",
+    ];
+    for (const [encoding, expected] of [
+      ["ucs2", utf16le],
+      ["ucs-2", utf16le],
+      ["binary", latin1],
+      ["ascii", latin1],
+    ] as const) {
+      const digests = [createHash("sha256"), createHmac("sha256", "key")].map(
+        (hash) => hash.update("caf\u00e9", encoding).digest("hex")
+      );
+      expect(digests).toEqual(expected);
+    }
+  });
+
+  it("should keep the earlier data when an update rejects odd-length hex", () => {
+    for (const [hash, expected] of [
+      [
+        createHash("sha256"),
+        "ab530a13e45914982b79f9b7e3fba994cfd1f3fb22f71cea1afbf02b460c6d1d",
+      ],
+      [
+        createHmac("sha256", "key"),
+        "6e9ef29b75fffc5b7abae527d58fdadb2fe42e7219011976917343065f58ed4a",
+      ],
+    ] as const) {
+      hash.update("mess");
+      expect(() => hash.update("616", "hex")).toThrow();
+      expect(hash.update("616765", "hex").digest("hex")).toEqual(expected);
+    }
+  });
+
+  it("should ignore the input encoding for binary data", () => {
+    let hash = createHash("sha256")
+      .update(new Uint8Array([1, 2, 3]) as any, "hex")
+      .digest("hex");
+    expect(hash).toEqual(
+      "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"
+    );
+  });
 });
 
 describe("random", () => {
