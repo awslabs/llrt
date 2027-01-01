@@ -11,11 +11,11 @@
     "@aws-sdk/client-ec2": "3.1057.0",
     "@aws-sdk/client-s3": "3.1057.0",
     "esbuild-css-modules-plugin": "3.1.5",
-    "react": "19.2.6",
+    "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.2.15",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.1"
   }
