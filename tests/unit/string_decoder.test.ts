@@ -313,3 +313,59 @@ describe("end", () => {
     testEnd("base64", Buffer.of(0x61, 0x61, 0x61), Buffer.of(0x61), "YWFhYQ==");
   });
 });
+
+describe("encodings", () => {
+  const decode = (encoding: string | undefined, chunks: number[][]) => {
+    const decoder = new StringDecoder(encoding as BufferEncoding);
+    return (
+      chunks.map((chunk) => decoder.write(Buffer.from(chunk))).join("") +
+      decoder.end()
+    );
+  };
+
+  it("should decode latin1 and binary byte by byte", () => {
+    for (const encoding of ["latin1", "binary"]) {
+      expect(
+        decode(encoding, [
+          [0x61, 0x80],
+          [0x9f, 0xe9],
+        ])
+      ).toEqual("a\u0080\u009f\u00e9");
+    }
+  });
+
+  it("should drop the high bit for ascii", () => {
+    expect(decode("ascii", [[0x61, 0xe9]])).toEqual("ai");
+  });
+
+  it("should decode base64url across chunks", () => {
+    expect(decode("base64url", [[0xfb], [0xff, 0xfe, 0x61]])).toEqual("-__-YQ");
+  });
+
+  it("should use utf8 without an encoding", () => {
+    for (const encoding of [undefined, null, ""]) {
+      expect(decode(encoding as any, [[0xc3], [0xa9]])).toEqual("\u00e9");
+    }
+  });
+
+  it("should normalize the encoding name", () => {
+    for (const [name, expected] of [
+      ["UTF-8", "utf8"],
+      ["ucs2", "utf16le"],
+      ["binary", "latin1"],
+      ["Base64URL", "base64url"],
+    ]) {
+      expect(new StringDecoder(name as BufferEncoding).encoding).toEqual(
+        expected
+      );
+    }
+  });
+
+  it("should reject labels that are not Buffer encodings", () => {
+    for (const encoding of ["iso-8859-1", "windows-1252", "utf-16", "nope"]) {
+      expect(() => new StringDecoder(encoding as BufferEncoding)).toThrow(
+        TypeError
+      );
+    }
+  });
+});
