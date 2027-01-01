@@ -71,6 +71,15 @@ impl<T: Clone> Receiver<T> {
         }
         self.value.read().unwrap().clone().unwrap()
     }
+
+    /// Returns the value if it has already been sent, without waiting.
+    pub fn try_recv(&self) -> Option<T> {
+        if self.is_sent.load(Ordering::Acquire) {
+            self.value.read().unwrap().clone()
+        } else {
+            None
+        }
+    }
 }
 
 pub fn channel<T: Clone>() -> (Sender<T>, Receiver<T>) {
@@ -114,5 +123,14 @@ mod tests {
         let (a, b) = join!(a, b);
         a.unwrap();
         b.unwrap();
+    }
+
+    #[test]
+    fn test_try_recv() {
+        let (tx, rx) = super::channel::<u8>();
+        assert_eq!(rx.try_recv(), None);
+        tx.send(7);
+        assert_eq!(rx.try_recv(), Some(7));
+        assert_eq!(tx.subscribe().try_recv(), Some(7));
     }
 }
