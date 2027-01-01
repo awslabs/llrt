@@ -315,6 +315,44 @@ declare module "buffer" {
   }
   interface Buffer extends Uint8Array {
     /**
+     * Fills `buf` with the specified `value`. If the `offset` and `end` are not given,
+     * the entire `buf` will be filled:
+     *
+     * ```js
+     * import { Buffer } from 'node:buffer';
+     *
+     * // Fill a `Buffer` with the ASCII character 'h'.
+     *
+     * const b = Buffer.allocUnsafe(50).fill('h');
+     *
+     * console.log(b.toString());
+     * // Prints: hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+     * ```
+     *
+     * Any other `value` is converted to a number the way `Number()` does, so
+     * `fill(true)` fills with 1 and `fill(null)` fills with 0. An empty string
+     * fills with zeros.
+     * If `offset` or `end` are not integers, a `RangeError` is thrown. An `offset`
+     * past the end of the buffer is clamped, while an `end` past the end throws.
+     * @param value Value with which to fill `buf`. An empty string fills with zeros.
+     * @param [offset=0] Number of bytes to skip before starting to fill `buf`.
+     * @param [end=buf.length] Where to stop filling `buf` (not inclusive).
+     * @param [encoding='utf8'] The encoding for `value` if `value` is a string.
+     * @return A reference to `buf`.
+     */
+    fill(
+      value: string | Uint8Array | number,
+      offset?: number,
+      end?: number,
+      encoding?: BufferEncoding
+    ): this;
+    fill(
+      value: string | Uint8Array | number,
+      offset?: number,
+      encoding?: BufferEncoding
+    ): this;
+    fill(value: string | Uint8Array | number, encoding?: BufferEncoding): this;
+    /**
      * Writes `string` to `buf` at `offset` according to the character encoding in`encoding`. The `length` parameter is the number of bytes to write. If `buf` did
      * not contain enough space to fit the entire string, only part of `string` will be
      * written. However, partially encoded characters will not be written.

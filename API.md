@@ -63,6 +63,8 @@
 
 [copy](https://nodejs.org/api/buffer.html#bufcopytarget-targetstart-sourcestart-sourceend)
 
+[fill](https://nodejs.org/api/buffer.html#buffillvalue-offset-end-encoding)
+
 [includes](https://nodejs.org/api/buffer.html#bufincludesvalue-byteoffset-encoding)
 
 [indexOf](https://nodejs.org/api/buffer.html#bufindexofvalue-byteoffset-encoding)

@@ -14,6 +14,7 @@ use llrt_utils::{
 use memchr::memmem;
 use rquickjs::{
     atom::PredefinedAtom,
+    convert::Coerced,
     function::{Constructor, Opt},
     prelude::{Func, Rest, This},
     Array, ArrayBuffer, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Result, TypedArray,
@@ -497,6 +498,166 @@ fn write<'js>(
     }
 
     Ok(writable_length)
+}
+
+fn fill<'js>(
+    this: This<Object<'js>>,
+    ctx: Ctx<'js>,
+    value: Opt<Value<'js>>,
+    offset: Opt<Value<'js>>,
+    end: Opt<Value<'js>>,
+    encoding: Opt<String>,
+) -> Result<Object<'js>> {
+    let target = ObjectBytes::from(&ctx, this.0.as_inner())?;
+    let Some((array_buffer, len, byte_offset)) = target.get_array_buffer()? else {
+        return Ok(this.0);
+    };
+
+    let mut encoding = encoding.0;
+    let value_is_string = value.0.as_ref().is_some_and(|value| value.is_string());
+
+    // Node allows the encoding in place of the offset or the end, but only when
+    // the value being filled with is a string.
+    let (offset, end) = if value_is_string {
+        if let Some(label) = offset.0.as_ref().and_then(|value| value.as_string()) {
+            encoding = Some(label.to_string()?);
+            (None, end.0.as_ref())
+        } else if let Some(label) = end.0.as_ref().and_then(|value| value.as_string()) {
+            encoding = Some(label.to_string()?);
+            (offset.0.as_ref(), None)
+        } else {
+            (offset.0.as_ref(), end.0.as_ref())
+        }
+    } else {
+        (offset.0.as_ref(), end.0.as_ref())
+    };
+
+    let start = fill_bound(&ctx, offset, 0, None, "offset")?;
+    let stop = fill_bound(&ctx, end, len, Some(len), "end")?;
+
+    let pattern = fill_pattern(&ctx, value.0.as_ref(), encoding.as_deref())?;
+
+    let start = start.min(len);
+    let stop = stop.min(len);
+
+    if stop > start {
+        let bytes = resolve_view_bytes(&ctx, array_buffer, len, byte_offset)?;
+        if pattern.is_empty() {
+            bytes[start..stop].fill(0);
+        } else {
+            for (index, slot) in bytes[start..stop].iter_mut().enumerate() {
+                *slot = pattern[index % pattern.len()];
+            }
+        }
+    }
+
+    Ok(this.0)
+}
+
+fn fill_bound(
+    ctx: &Ctx<'_>,
+    value: Option<&Value<'_>>,
+    default: usize,
+    max: Option<usize>,
+    name: &str,
+) -> Result<usize> {
+    let Some(value) = value else {
+        return Ok(default);
+    };
+
+    if value.is_undefined() || value.is_null() {
+        return Ok(default);
+    }
+
+    let Some(number) = value.as_number() else {
+        return Err(Exception::throw_type(
+            ctx,
+            &["The value of \"", name, "\" is invalid"].concat(),
+        ));
+    };
+
+    if !number.is_finite() || number.fract() != 0.0 {
+        return Err(Exception::throw_range(
+            ctx,
+            &[
+                "The value of \"",
+                name,
+                "\" is out of range. It must be an integer",
+            ]
+            .concat(),
+        ));
+    }
+
+    if number < 0.0 {
+        return Err(Exception::throw_range(
+            ctx,
+            &[
+                "The value of \"",
+                name,
+                "\" is out of range. It must be >= 0",
+            ]
+            .concat(),
+        ));
+    }
+
+    let number = number as usize;
+
+    if let Some(max) = max {
+        if number > max {
+            let mut max_buffer = itoa::Buffer::new();
+            return Err(Exception::throw_range(
+                ctx,
+                &[
+                    "The value of \"",
+                    name,
+                    "\" is out of range. It must be >= 0 && <= ",
+                    max_buffer.format(max),
+                ]
+                .concat(),
+            ));
+        }
+    }
+
+    Ok(number.min(max.unwrap_or(usize::MAX)))
+}
+
+fn fill_pattern<'js>(
+    ctx: &Ctx<'js>,
+    value: Option<&Value<'js>>,
+    encoding: Option<&str>,
+) -> Result<Vec<u8>> {
+    let Some(value) = value else {
+        return Ok(vec![0]);
+    };
+
+    if let Some(string) = value.as_string() {
+        let string = string.to_string()?;
+        return Ok(match encoding {
+            Some(encoding) => Encoder::for_buffer(ctx, encoding)?
+                .decode_from_string(string)
+                .or_throw(ctx)?,
+            None => string.into_bytes(),
+        });
+    }
+
+    if let Some(object) = value.as_object() {
+        let bytes = ObjectBytes::from(ctx, object.as_inner())?;
+        if let Some((array_buffer, byte_length, byte_offset)) = bytes.get_array_buffer()? {
+            let view = resolve_view_bytes(ctx, array_buffer, byte_length, byte_offset)?;
+            if view.is_empty() {
+                return Err(Exception::throw_type(
+                    ctx,
+                    "The argument 'value' is invalid",
+                ));
+            }
+            return Ok(view.to_vec());
+        }
+    }
+
+    // Everything else is coerced to a number the way Node does it, so fill(),
+    // fill(null) and fill(true) fill with 0, 0 and 1 rather than throwing.
+    let number = value.get::<Coerced<f64>>()?;
+    Ok(vec![(number.0 as i64 & 0xff) as u8])
 }
 
 fn get_write_parameters<'js>(
@@ -1030,6 +1191,7 @@ pub(crate) fn set_prototype<'js>(ctx: &Ctx<'js>, constructor: Object<'js>) -> Re
     prototype.set("subarray", Func::from(subarray))?;
     prototype.set(PredefinedAtom::ToString, Func::from(to_string))?;
     prototype.set("write", Func::from(write))?;
+    prototype.set("fill", Func::from(fill))?;
     prototype.set("indexOf", Func::from(index_of))?;
     prototype.set("lastIndexOf", Func::from(last_index_of))?;
     prototype.set("includes", Func::from(includes))?;
@@ -1270,6 +1432,148 @@ mod tests {
                 .unwrap();
                 let result = call_test::<String, _>(&ctx, &module, ()).await;
                 assert_eq!(result, "1,3,1,-1,true");
+            })
+        })
+        .await;
+    }
+    #[tokio::test]
+    async fn test_fill_with_a_string() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<BufferModule>(ctx.clone(), "buffer")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import { Buffer } from 'buffer';
+
+                        export async function test() {
+                            const buffer = Buffer.from('abcd');
+                            const same = buffer.fill('xy') === buffer;
+                            const bounded = Buffer.from('abcd').fill('x', 1, 3).toString();
+                            return [buffer.toString(), same, bounded].join('|');
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(result, "xyxy|true|axxd");
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_fill_with_an_integer_and_a_view() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<BufferModule>(ctx.clone(), "buffer")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import { Buffer } from 'buffer';
+
+                        export async function test() {
+                            const fromInt = Buffer.from('abcd').fill(0x41).toString();
+                            const fromView = Buffer.from('abcd').fill(new Uint8Array([0x42])).toString();
+                            const wrapped = Buffer.from('abcd').fill(321).toString();
+                            const encoded = Buffer.from('abcd').fill('41', 'hex').toString();
+                            return [fromInt, fromView, wrapped, encoded].join('|');
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(result, "AAAA|BBBB|AAAA|AAAA");
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_fill_rejects_out_of_range_bounds() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<BufferModule>(ctx.clone(), "buffer")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import { Buffer } from 'buffer';
+
+                        function kind(fn) {
+                            try {
+                                fn();
+                                return 'no throw';
+                            } catch (error) {
+                                return error.name;
+                            }
+                        }
+
+                        export async function test() {
+                            return [
+                                kind(() => Buffer.from('abcd').fill('x', -1)),
+                                kind(() => Buffer.from('abcd').fill('x', 0, 10)),
+                                kind(() => Buffer.from('abcd').fill('x', 1.5)),
+                                Buffer.from('abcd').fill('x', 10).toString(),
+                            ].join('|');
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(result, "RangeError|RangeError|RangeError|abcd");
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_fill_defaults() {
+        test_async_with(|ctx| {
+            Box::pin(async move {
+                crate::init(&ctx).unwrap();
+                ModuleEvaluator::eval_rust::<BufferModule>(ctx.clone(), "buffer")
+                    .await
+                    .unwrap();
+
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test",
+                    r#"
+                        import { Buffer } from 'buffer';
+
+                        export async function test() {
+                            return [
+                                Buffer.alloc(2).fill().toString("hex"),
+                                Buffer.alloc(2).fill(null).toString("hex"),
+                                Buffer.alloc(2).fill(undefined).toString("hex"),
+                                Buffer.alloc(2).fill(true).toString("hex"),
+                                Buffer.alloc(4).fill("ab").toString(),
+                            ].join(",");
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<String, _>(&ctx, &module, ()).await;
+                assert_eq!(result, "0000,0000,0000,0101,abab");
             })
         })
         .await;

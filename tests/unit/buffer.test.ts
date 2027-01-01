@@ -1609,6 +1609,78 @@ describe("Blob class", () => {
   });
 });
 
+describe("Buffer.fill", () => {
+  it("fills the whole buffer with a number", () => {
+    const buffer = Buffer.alloc(4);
+    expect(buffer.fill(1).toString("hex")).toEqual("01010101");
+    expect(buffer.fill(0).toString("hex")).toEqual("00000000");
+  });
+
+  it("masks the number to a byte", () => {
+    expect(Buffer.alloc(2).fill(256).toString("hex")).toEqual("0000");
+    expect(Buffer.alloc(2).fill(-1).toString("hex")).toEqual("ffff");
+    expect(Buffer.alloc(2).fill(1.5).toString("hex")).toEqual("0101");
+  });
+
+  it("repeats and truncates a string", () => {
+    expect(Buffer.alloc(5).fill("ab").toString()).toEqual("ababa");
+    expect(Buffer.alloc(4).fill("abcde").toString()).toEqual("abcd");
+  });
+
+  it("respects offset and end and returns the buffer", () => {
+    const buffer = Buffer.alloc(4);
+    expect(buffer.fill(1, 1, 3)).toBe(buffer);
+    expect(buffer.toString("hex")).toEqual("00010100");
+  });
+
+  it("clamps an offset past the end but refuses an end past the length", () => {
+    expect(Buffer.alloc(4).fill(1, 99).toString("hex")).toEqual("00000000");
+    expect(() => Buffer.alloc(4).fill(1, 0, 5)).toThrow(RangeError);
+    expect(() => Buffer.alloc(4).fill(1, 1.5)).toThrow(RangeError);
+  });
+
+  it("validates the bounds against the byte length, not the property count", () => {
+    const buffer = Buffer.alloc(4) as unknown as Record<string, unknown>;
+    buffer.extra = 1;
+    expect(() => (buffer as unknown as Uint8Array).fill(1, 0, 5)).toThrow(
+      RangeError
+    );
+  });
+
+  it("fills with zeros for no argument, null, undefined and false", () => {
+    expect(Buffer.alloc(2).fill().toString("hex")).toEqual("0000");
+    expect(Buffer.alloc(2).fill(null).toString("hex")).toEqual("0000");
+    expect(Buffer.alloc(2).fill(undefined).toString("hex")).toEqual("0000");
+    expect(Buffer.alloc(2).fill(false).toString("hex")).toEqual("0000");
+  });
+
+  it("fills with one for true", () => {
+    expect(Buffer.alloc(2).fill(true).toString("hex")).toEqual("0101");
+  });
+
+  it("fills with zeros for an empty string but rejects an empty buffer", () => {
+    expect(Buffer.alloc(2).fill("").toString("hex")).toEqual("0000");
+    expect(() => Buffer.alloc(2).fill(Buffer.alloc(0))).toThrow(TypeError);
+    expect(() => Buffer.alloc(2).fill(new Uint8Array(0))).toThrow(TypeError);
+  });
+
+  it("accepts the encoding in place of the offset or the end", () => {
+    expect(Buffer.alloc(2).fill("62", "hex").toString("hex")).toEqual("6262");
+    expect(Buffer.alloc(2).fill("62", 0, "hex").toString("hex")).toEqual(
+      "6262"
+    );
+    expect(Buffer.alloc(2).fill("62", 0, 2, "hex").toString("hex")).toEqual(
+      "6262"
+    );
+  });
+
+  it("does not read a string offset as an encoding when filling with a number", () => {
+    expect(() => Buffer.alloc(2).fill(1, "hex" as unknown as number)).toThrow(
+      TypeError
+    );
+  });
+});
+
 describe("File class", () => {
   it("should construct a new File", () => {
     const file = new File(["Hello, world!"], "hello.txt", {
