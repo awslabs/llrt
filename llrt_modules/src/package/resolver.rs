@@ -167,7 +167,7 @@ pub fn require_resolve<'a>(
         return resolved_by_file_exists(x.into());
     }
 
-    let x_normalized = path::normalize(x);
+    let x_normalized = normalize_module_path(x);
     if !x_starts_with_parent_dir && is_supported_ext && Path::new(&x_normalized).is_file() {
         return resolved_by_file_exists(x_normalized.into());
     }
@@ -265,6 +265,15 @@ fn to_abs_path(path: Cow<'_, str>) -> Result<Cow<'_, str>> {
     })
 }
 
+// path::normalize keeps a trailing separator, a resolved module path must not have one
+fn normalize_module_path(path: &str) -> String {
+    let mut normalized = path::normalize(path);
+    if normalized.len() > 1 && path::ends_with_sep(&normalized) {
+        normalized.pop();
+    }
+    normalized
+}
+
 #[cfg(not(windows))]
 fn normalize_absolute_path(path: &str) -> Option<String> {
     if path == "/"
@@ -274,13 +283,13 @@ fn normalize_absolute_path(path: &str) -> Option<String> {
     {
         None
     } else {
-        Some(path::normalize(path))
+        Some(normalize_module_path(path))
     }
 }
 
 #[cfg(windows)]
 fn normalize_absolute_path(path: &str) -> Option<String> {
-    Some(path::replace_backslash(path::normalize(path)))
+    Some(path::replace_backslash(normalize_module_path(path)))
 }
 
 // LOAD_AS_FILE(X)
@@ -1001,7 +1010,9 @@ fn correct_extensions<'a>(x: String) -> Cow<'a, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_package_exports, package_exports_resolve, CJS_LOADER_PREFIX};
+    use super::{
+        load_package_exports, normalize_module_path, package_exports_resolve, CJS_LOADER_PREFIX,
+    };
 
     #[test]
     fn package_subpath_with_extension_resolves_to_existing_file() {
@@ -1048,6 +1059,17 @@ mod tests {
         });
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn normalize_module_path_drops_trailing_separator() {
+        assert_eq!(normalize_module_path("./b.js/"), "b.js");
+        assert_eq!(normalize_module_path("./b.js//"), "b.js");
+        assert_eq!(normalize_module_path("a/../"), ".");
+        assert_eq!(normalize_module_path("../"), "..");
+        assert_eq!(normalize_module_path("/"), std::path::MAIN_SEPARATOR_STR);
+        #[cfg(windows)]
+        assert_eq!(normalize_module_path(".\\b.js\\"), "b.js");
     }
 
     #[cfg(windows)]

@@ -236,6 +236,12 @@ describe("join", () => {
     expect(join(".", "/bar")).toEqual("bar");
   });
 
+  it("should keep a trailing separator", () => {
+    expect(join("foo", "bar/")).toEqual(normalizeSeparator("foo/bar/"));
+    expect(join("foo/", "")).toEqual(normalizeSeparator("foo/"));
+    expect(join("foo/", "bar")).toEqual(normalizeSeparator("foo/bar"));
+  });
+
   it("should return . when nothing is left", () => {
     expect(join("foo", "..")).toEqual(".");
     expect(join("")).toEqual(".");
@@ -276,6 +282,14 @@ describe("normalize", () => {
       normalizeSeparator("../../bar")
     );
     expect(normalize("")).toEqual(".");
+  });
+
+  it("should keep a trailing separator", () => {
+    expect(normalize("/foo/bar/")).toEqual(normalizeSeparator("/foo/bar/"));
+    expect(normalize("foo/bar//")).toEqual(normalizeSeparator("foo/bar/"));
+    expect(normalize("foo/../")).toEqual(normalizeSeparator("./"));
+    expect(normalize("../")).toEqual(normalizeSeparator("../"));
+    expect(normalize("/")).toEqual(normalizeSeparator("/"));
   });
 });
 
