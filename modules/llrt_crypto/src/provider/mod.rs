@@ -1014,6 +1014,14 @@ mod tests {
         assert_eq!(result.len(), 32);
     }
 
+    #[cfg(not(any(feature = "crypto-graviola", feature = "crypto-graviola-rust")))]
+    #[test]
+    fn test_hmac_md5() {
+        let mut hmac = provider().hmac(HashAlgorithm::Md5, b"key");
+        hmac.update(b"message");
+        assert_eq!(to_hex(&hmac.finalize()), "4e4748e62b463521f6775fbf921234b5");
+    }
+
     // AES-GCM tests - only for providers that support AES
     #[cfg(any(
         feature = "crypto-rust",
