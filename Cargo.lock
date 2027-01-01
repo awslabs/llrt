@@ -1845,6 +1845,7 @@ dependencies = [
  "llrt_stream_web",
  "llrt_test",
  "llrt_utils",
+ "memchr",
  "rquickjs",
  "ryu-js",
  "tokio",
