@@ -290,16 +290,6 @@ fn format(obj: Object) -> String {
 fn parse(ctx: Ctx, path_str: String) -> Result<Object> {
     let obj = Object::new(ctx)?;
     let path = Path::new(&path_str);
-    let parent = path
-        .parent()
-        .map(|p| p.to_str().unwrap())
-        .unwrap_or_default();
-    let filename = path
-        .file_name()
-        .map(|n| n.to_str().unwrap())
-        .unwrap_or_default();
-
-    let (name, extension) = name_extname(filename);
 
     let root = path
         .components()
@@ -311,8 +301,32 @@ fn parse(ctx: Ctx, path_str: String) -> Result<Object> {
         })
         .unwrap_or_default();
 
+    let trimmed = strip_trailing_seps(&path_str);
+    let last_sep = find_last_sep(trimmed);
+    let last = &trimmed[last_sep.map_or(0, |idx| idx + 1)..];
+
+    let (dir, filename) = if last == "." || last == ".." {
+        // `Path` skips these segments, but Node keeps them as the base
+        let dir = if last_sep.is_some() {
+            dirname(path_str.as_str())
+        } else {
+            String::new()
+        };
+        (dir, last)
+    } else {
+        // The root has no parent, Node returns the root itself as its dir
+        let parent = path.parent().map(|p| p.to_str().unwrap()).unwrap_or(root);
+        let filename = path
+            .file_name()
+            .map(|n| n.to_str().unwrap())
+            .unwrap_or_default();
+        (parent.to_string(), filename)
+    };
+
+    let (name, extension) = name_extname(filename);
+
     obj.set("root", root)?;
-    obj.set("dir", parent)?;
+    obj.set("dir", dir)?;
     obj.set("base", [name, extension].concat())?;
     obj.set("ext", extension)?;
     obj.set("name", name)?;

@@ -209,6 +209,32 @@ describe("parse", () => {
       name: ".eslintrc",
     });
   });
+
+  it("should keep a trailing dot segment as the base", () => {
+    const dot = { root: "", dir: "", base: ".", ext: "", name: "." };
+    const dotDot = { root: "", dir: "", base: "..", ext: "", name: ".." };
+
+    expect(parse(".")).toStrictEqual(dot);
+    expect(parse("..")).toStrictEqual(dotDot);
+    expect(parse(normalizeSeparator("foo/bar/."))).toStrictEqual({
+      ...dot,
+      dir: normalizeSeparator("foo/bar"),
+    });
+    expect(parse(normalizeSeparator("foo/bar/.."))).toStrictEqual({
+      ...dotDot,
+      dir: normalizeSeparator("foo/bar"),
+    });
+  });
+
+  it("should use the root as its own dir", () => {
+    expect(parse(path.sep)).toStrictEqual({
+      root: path.sep,
+      dir: path.sep,
+      base: "",
+      ext: "",
+      name: "",
+    });
+  });
 });
 
 describe("join", () => {
