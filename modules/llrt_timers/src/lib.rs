@@ -20,8 +20,9 @@ use llrt_utils::{
 use once_cell::sync::Lazy;
 use rquickjs::{
     module::{Declarations, Exports, ModuleDef},
-    prelude::{Func, Opt},
-    qjs, Ctx, Exception, Function, Persistent, Result, Value,
+    object::Property,
+    prelude::{Func, Opt, This},
+    qjs, Ctx, Exception, Function, Persistent, Promise, Result, Symbol, Value,
 };
 use tokio::{
     select,
@@ -182,6 +183,33 @@ fn clear_timeout_interval(ctx: Ctx<'_>, id: Opt<Value>) -> Result<()> {
     Ok(())
 }
 
+/// `util.promisify(setTimeout)`: resolves with `value` after `delay` ms.
+fn set_timeout_promise<'js>(
+    ctx: Ctx<'js>,
+    delay: Opt<f64>,
+    value: Opt<Value<'js>>,
+) -> Result<Promise<'js>> {
+    let delay = delay.0.unwrap_or(0.).max(0.) as u64;
+    let (promise, resolve, _) = ctx.promise()?;
+    let callback = bind_value(resolve, value)?;
+    set_timeout_interval(&ctx, callback, delay, ProviderType::Timeout)?;
+    Ok(promise)
+}
+
+/// `util.promisify(setImmediate)`: resolves with `value`.
+fn set_immediate_promise<'js>(ctx: Ctx<'js>, value: Opt<Value<'js>>) -> Result<Promise<'js>> {
+    let (promise, resolve, _) = ctx.promise()?;
+    let callback = bind_value(resolve, value)?;
+    set_timeout_interval(&ctx, callback, 0, ProviderType::Immediate)?;
+    Ok(promise)
+}
+
+// Timer callbacks take no arguments. Binding keeps `value` visible to the GC.
+fn bind_value<'js>(resolve: Function<'js>, value: Opt<Value<'js>>) -> Result<Function<'js>> {
+    let bind: Function = resolve.get("bind")?;
+    bind.call((This(resolve), (), value.0))
+}
+
 pub struct TimersModule;
 
 impl ModuleDef for TimersModule {
@@ -262,6 +290,16 @@ pub fn init(ctx: &Ctx<'_>) -> Result<()> {
     )?;
 
     globals.set("queueMicrotask", Func::from(queue_microtask))?;
+
+    let promisify_custom = Symbol::new_global(ctx.clone(), "nodejs.util.promisify.custom")?;
+    globals.get::<_, Function>("setTimeout")?.prop(
+        promisify_custom.clone(),
+        Property::from(Func::from(set_timeout_promise)).configurable(),
+    )?;
+    globals.get::<_, Function>("setImmediate")?.prop(
+        promisify_custom,
+        Property::from(Func::from(set_immediate_promise)).configurable(),
+    )?;
 
     Ok(())
 }
@@ -555,6 +593,24 @@ mod tests {
                 .unwrap();
                 let result = call_test::<Vec<i32>, _>(&ctx, &module, ()).await;
                 assert_eq!(result, vec![2, 3]);
+
+                // Test util.promisify.custom
+                let module = ModuleEvaluator::eval_js(
+                    ctx.clone(),
+                    "test_promisifyCustom",
+                    r#"
+                        const custom = Symbol.for('nodejs.util.promisify.custom');
+                        export async function test() {
+                            const a = await setTimeout[custom](5, 'x');
+                            const b = await setImmediate[custom]('y');
+                            return [a, b];
+                        }
+                    "#,
+                )
+                .await
+                .unwrap();
+                let result = call_test::<Vec<String>, _>(&ctx, &module, ()).await;
+                assert_eq!(result, vec!["x", "y"]);
             })
         })
         .await;

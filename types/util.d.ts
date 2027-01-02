@@ -114,6 +114,27 @@ declare module "util" {
     constructor: unknown,
     superConstructor: unknown
   ): void;
+  /**
+   * Takes a function following the error-first callback style and returns a
+   * version that returns promises. Honors `util.promisify.custom`.
+   */
+  export function promisify(original: Function): Function;
+  export namespace promisify {
+    const custom: unique symbol;
+  }
+  /**
+   * Takes an `async` function (or a function returning a promise) and returns
+   * a function following the error-first callback style.
+   */
+  export function callbackify(original: Function): Function;
+  /**
+   * Wraps a function so that a one-time deprecation warning is emitted on first call.
+   */
+  export function deprecate<T extends Function>(
+    fn: T,
+    msg: string,
+    code?: string
+  ): T;
   export type StyleTextFormat =
     | "reset"
     | "bold"
