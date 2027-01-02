@@ -46,6 +46,34 @@ describe("deflate/inflate", () => {
   });
 });
 
+describe("compression level", () => {
+  const text = data.repeat(100);
+
+  for (const level of [-1, 0, 1, 9]) {
+    it(`should compress with level ${level}`, () => {
+      const options = { level };
+      expect(inflateSync(deflateSync(text, options)).toString()).toEqual(text);
+      expect(inflateRawSync(deflateRawSync(text, options)).toString()).toEqual(
+        text
+      );
+      expect(gunzipSync(gzipSync(text, options)).toString()).toEqual(text);
+    });
+  }
+
+  it("should use the default level for -1", () => {
+    expect(deflateSync(text, { level: -1 })).toEqual(deflateSync(text));
+  });
+
+  for (const level of [-2, 10, 4294967296, Infinity]) {
+    it(`should reject level ${level}`, () => {
+      const options = { level };
+      expect(() => deflateSync(text, options)).toThrow(RangeError);
+      expect(() => deflateRawSync(text, options)).toThrow(RangeError);
+      expect(() => gzipSync(text, options)).toThrow(RangeError);
+    });
+  }
+});
+
 describe("deflateRaw/inflateRaw", () => {
   it("deflateRaw/inflateRaw", (done) => {
     deflateRaw(data, (err, compressed) => {
