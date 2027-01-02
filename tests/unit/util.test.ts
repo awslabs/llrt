@@ -132,6 +132,11 @@ describe("promisify", () => {
     await expect(defaultImport.promisify(fail)()).rejects.toThrow("boom");
   });
 
+  it("should promisify setTimeout and setImmediate", async () => {
+    expect(await defaultImport.promisify(setTimeout)(5, "x")).toEqual("x");
+    expect(await defaultImport.promisify(setImmediate)("y")).toEqual("y");
+  });
+
   it("should honor util.promisify.custom", async () => {
     const f: any = () => {};
     const custom = () => Promise.resolve("custom");
